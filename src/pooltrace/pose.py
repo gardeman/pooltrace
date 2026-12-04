@@ -135,3 +135,22 @@ def table_point_at_height(
     target_z = math.copysign(height_mm, float(centre[2]))
     scale = (target_z - centre[2]) / ray_table[2]
     return np.asarray((centre + scale * ray_table)[:2], dtype=np.float64)
+
+
+def table_to_image(
+    points_mm: FloatArray,
+    pose: CameraPose,
+    intrinsics: Intrinsics,
+    height_mm: float = BALL_RADIUS_MM,
+) -> FloatArray:
+    """Camera pixels of Nx2 table points lying ``height_mm`` above the cloth (ball centres).
+
+    The inverse of ``table_point_at_height``, for drawing table positions on the frame.
+    """
+    points = np.atleast_2d(points_mm).astype(np.float64)
+    target_z = math.copysign(height_mm, float(pose.camera_centre[2]))
+    points3 = np.column_stack([points, np.full(len(points), target_z)])
+    projected, _ = cv2.projectPoints(
+        points3, pose.rvec, pose.tvec, intrinsics.camera_matrix, intrinsics.dist_coeffs
+    )
+    return np.asarray(projected, dtype=np.float64).reshape(-1, 2)
