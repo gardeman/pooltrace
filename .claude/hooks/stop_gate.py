@@ -27,6 +27,7 @@ def main() -> int:
         run("mypy", [tool("mypy")]),
         run("uv lock --check", ["uv", "lock", "--check"]),
         run("deptry", [tool("deptry"), "."]),
+        run("pytest", [tool("pytest"), "-q"]),
     ]
     failures = [result for result in results if result.failed]
     return report(

@@ -6,6 +6,11 @@ build/
 dist/
 *.egg-info/
 
+# Local calibration and recordings (specific to one camera and table)
+intrinsics.json
+calibration.json
+clips/
+
 # Tool caches
 .mypy_cache/
 .ruff_cache/
