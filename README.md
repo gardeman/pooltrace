@@ -24,7 +24,7 @@ Status: **specification / pre-prototype.** Nothing runs yet.
 - Identifying every ball by number, rule enforcement, scoring.
 - Mobile app, multi-camera setups.
 - Outputs other than the screen overlay (projector, laser, audio are later stages;
-  see [ADR-0006](doc/adr/0006-device-agnostic-shot-prediction-with-output-plugins.md)).
+  see [ADR-0002](doc/adr/0002-initial-prototype-architecture.md#outputs)).
 
 ## Setup and constraints
 
@@ -53,7 +53,7 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
 
 ## Functional requirements
 
-**F1 – Auto-calibration phase** ([ADR-0004](doc/adr/0004-auto-calibration-with-manual-fallback.md))
+**F1 – Auto-calibration phase** ([ADR-0002](doc/adr/0002-initial-prototype-architecture.md#calibration))
 
 - Camera intrinsics: one-off checkerboard calibration (~5 min), stored per camera.
 - Table outline: segment the cloth, fit the 4 cushion lines, intersect for corners,
@@ -83,7 +83,7 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
   tolerance.
 - Smooth over a few frames; show a "locked" state when the aim is stable.
 
-**F4 – Shot prediction** ([ADR-0005](doc/adr/0005-geometric-physics-first-pooltool-later.md))
+**F4 – Shot prediction** ([ADR-0002](doc/adr/0002-initial-prototype-architecture.md#physics))
 
 - v1 (geometric): 2D ray cast, ghost-ball contact, object ball along the line of
   centres, cue ball along the tangent line, mirror reflection at cushions, pocket
@@ -98,7 +98,7 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
 
 **F6 – State machine** as described above.
 
-**F7 – Pluggable outputs** ([ADR-0006](doc/adr/0006-device-agnostic-shot-prediction-with-output-plugins.md))
+**F7 – Pluggable outputs** ([ADR-0002](doc/adr/0002-initial-prototype-architecture.md#outputs))
 
 | Output             | Stage          | Notes                                                                 |
 | ------------------ | -------------- | --------------------------------------------------------------------- |
