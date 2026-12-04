@@ -97,11 +97,16 @@ cushion edges gives sub-pixel corners even when the corners themselves are hidde
 pockets.
 
 1. Find the dominant hue among saturated pixels and keep pixels within a hue band of
-   it.
+   it. The saturation floor is low, because the table lamp washes out the cloth.
 2. Clean the mask morphologically and take the largest region.
 3. Reduce its convex hull to a quadrilateral, then fit a line to the contour points
-   along each side and intersect neighbouring lines.
-4. Score confidence from how well the region fills the quadrilateral and how much of
+   along each side by consensus, so a ragged patch or a pocket does not tilt it.
+4. The cushions are covered in the same cloth, so this outline follows their outer
+   edge. Move each side in to the bed edge: across the side, find the darkest band
+   (the shadowed cushion face, or the rail) and the point inside it where brightness
+   is halfway back to the bed level, then fit a line robustly through those points.
+5. Intersect neighbouring lines for sub-pixel corners.
+6. Score confidence from how well the region fills the quadrilateral and how much of
    the image it covers; below a threshold the user is sent to the manual fallback.
 
 ### Table orientation
@@ -153,9 +158,8 @@ next one reads, so any step can be redone on its own.
   pockets), so real-world accuracy is only established when the pipeline runs at the
   table.
 * Bad, because the GUI shell has no automated tests; it is kept thin for that reason.
-* Neutral, because the segmented cloth includes the cushion tops, so the detected
-  outline sits on the cushion edge rather than the cushion nose; the offset is a
-  constant in table coordinates and is refined in M4.
+* Neutral, because the bed edge seen from an angle lies a little inside the cushion
+  nose, which overhangs it; the offset is not yet measured and is refined in M4.
 * Neutral, because confirming the six pockets from ADR-0002 is deferred to M4; M0
   derives the pocket positions from the corners.
 
@@ -166,6 +170,8 @@ next one reads, so any step can be redone on its own.
   correction within 2 mm, and size snapping for each standard table.
 * A calibration file round-trips without loss, and the drift check accepts an
   unchanged frame and rejects a shifted one.
+* Real frames from the table are kept in `tests/data/` with hand-labelled corners;
+  outline detection must find them within 10 px.
 * Real-world accuracy is confirmed by running `pooltrace calibrate` and `pooltrace run`
   at the table.
 

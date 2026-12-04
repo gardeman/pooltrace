@@ -21,6 +21,9 @@ CLOTH = (40, 140, 40)
 BALL = (235, 235, 235)
 RAIL_MM = 150.0
 SUBPIXEL_SHIFT = 4
+SUPERSAMPLE = 4
+"""Scenes are drawn this many times larger and averaged down, so edges are anti-aliased
+by exact pixel coverage (``LINE_AA`` fills sit about 0.7 px outside the polygon)."""
 
 
 def true_intrinsics(fx: float = 900.0, fy: float = 905.0) -> Intrinsics:
@@ -101,9 +104,15 @@ def angled_camera(
     return look_at(intrinsics or true_intrinsics(), centre, target)
 
 
-def _fill(image: Image, polygon: FloatArray, colour: tuple[int, int, int]) -> None:
-    points = np.round(polygon * (1 << SUBPIXEL_SHIFT)).astype(np.int32).reshape(-1, 1, 2)
-    cv2.fillPoly(image, [points], colour, lineType=cv2.LINE_AA, shift=SUBPIXEL_SHIFT)
+def _supersampled(points: FloatArray) -> FloatArray:
+    """Image points in the supersampled canvas, keeping pixel centres aligned."""
+    return (points + 0.5) * SUPERSAMPLE - 0.5
+
+
+def _fill(canvas: Image, polygon: FloatArray, colour: tuple[int, int, int]) -> None:
+    scaled = _supersampled(polygon) * (1 << SUBPIXEL_SHIFT)
+    points = np.round(scaled).astype(np.int32).reshape(-1, 1, 2)
+    cv2.fillPoly(canvas, [points], colour, lineType=cv2.LINE_8, shift=SUBPIXEL_SHIFT)
 
 
 def render_table(
@@ -117,7 +126,7 @@ def render_table(
 ) -> Image:
     """Render the playfield, rails and optional balls (Nx2 table mm) with noise and shading."""
     width, height = camera.intrinsics.image_size
-    image = np.full((height, width, 3), BACKGROUND, dtype=np.uint8)
+    canvas = np.full((height * SUPERSAMPLE, width * SUPERSAMPLE, 3), BACKGROUND, dtype=np.uint8)
     rail = np.array(
         [
             [-RAIL_MM, -RAIL_MM],
@@ -126,9 +135,9 @@ def render_table(
             [-RAIL_MM, width_mm + RAIL_MM],
         ]
     )
-    _fill(image, camera.project(rail), RAIL)
+    _fill(canvas, camera.project(rail), RAIL)
     playfield = np.array([[0.0, 0.0], [length_mm, 0.0], [length_mm, width_mm], [0.0, width_mm]])
-    _fill(image, camera.project(playfield), cloth)
+    _fill(canvas, camera.project(playfield), cloth)
     if balls is not None:
         from pooltrace.table import BALL_RADIUS_MM  # noqa: PLC0415 - keeps the helper light
 
@@ -137,15 +146,17 @@ def render_table(
             centre_px = camera.project(centre3)[0]
             distance = float(np.linalg.norm(centre3 - camera.centre))
             radius_px = BALL_RADIUS_MM * camera.intrinsics.fx / distance
+            centre_canvas = _supersampled(centre_px) * (1 << SUBPIXEL_SHIFT)
             cv2.circle(
-                image,
-                (round(centre_px[0] * 16), round(centre_px[1] * 16)),
-                round(radius_px * 16),
+                canvas,
+                (round(centre_canvas[0]), round(centre_canvas[1])),
+                round(radius_px * SUPERSAMPLE * (1 << SUBPIXEL_SHIFT)),
                 BALL,
                 -1,
-                cv2.LINE_AA,
+                cv2.LINE_8,
                 SUBPIXEL_SHIFT,
             )
+    image = cv2.resize(canvas, (width, height), interpolation=cv2.INTER_AREA)
     shading = np.linspace(0.85, 1.1, width, dtype=np.float64)[None, :, None]
     rng = np.random.default_rng(seed)
     noisy = image.astype(np.float64) * shading + rng.normal(0.0, 4.0, image.shape)

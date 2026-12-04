@@ -15,7 +15,9 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   (`cli`), with capture (`capture`, which also reads video files) and live-view
   rendering (`live`) kept testable, see [ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
   Keep GUI code in the shell and test new algorithms on synthetic renders
-  (`tests/synthetic.py`), since agents and CI have no camera or display.
+  (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
+  from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what
+  renders miss, such as cloth-covered cushions and lamp glare, so add new ones there.
 - **What and why:** [`README.md`](README.md) holds the scope, requirements, targets
   and milestones. Read it before proposing designs.
 - **Decisions:** [`doc/adr/`](doc/adr/). Check the existing ADRs before suggesting

@@ -70,7 +70,11 @@ def _grab_board_views(camera: Camera, pattern: tuple[int, int]) -> list[Image]:
             cv2.drawChessboardCorners(
                 shown, pattern, corners.astype(np.float32).reshape(-1, 1, 2), patternWasFound=True
             )
-        cv2.imshow(window, caption(shown, f"views: {len(views)} (need {MIN_VIEWS}+)"))
+        status = f"views: {len(views)} (need {MIN_VIEWS}+)"
+        if corners is None:
+            columns, rows = pattern
+            status += f" - no {columns}x{rows} checkerboard in view"
+        cv2.imshow(window, caption(shown, status))
         key = _key()
         if key == KEY_SPACE and corners is not None:
             views.append(frame)
