@@ -113,9 +113,12 @@ centres that are not pulled by shadows, neighbours or the cushion.
    cloth are accepted best first. Accepted balls then count as known, neither ball nor
    cloth, so a touching neighbour does not spoil a ball's ring; balls hidden in a blob
    with their neighbours are found from what the known balls leave unexplained. Balls
-   cannot overlap, and a centre is at least 0.6 R from the bed edge. A hand or the cue
-   never has a clean ring and is rejected.
-6. **Refit:** every ball is refitted with all other balls known.
+   cannot overlap, and a centre is at least 0.6 R from the bed edge.
+6. **Refit and validate:** every ball is refitted with all other balls known, and while
+   any ball has less than 78% of its ring cloth, the worst is dropped and the rest are
+   re-scored. True balls score at least 0.82 once their neighbours are known; the edges
+   of an arm or the cue score at most 0.74, and a candidate inside an arm only passed
+   acceptance because those edges hid its ring, so it fails once they are dropped.
 
 ### Cue ball
 
@@ -134,17 +137,24 @@ resting balls and follows rolling ones without a full covariance model.
 * Each track predicts its position from its velocity; detections are matched to the
   nearest prediction, closest pairs first, within a gate that grows with the track's
   speed.
-* Matched tracks are corrected with fixed gains; unmatched detections start new
-  tracks, which are reported once seen in several frames; tracks missing for a few
-  frames are coasted, then dropped (a pocketed ball, or one hidden by a player).
+* Matched tracks are corrected with smoothing gains, except that a young track uses
+  the least-squares start-up gains (its second detection sets the velocity) and a
+  large residual (a collision, a cushion, a ball stopping) uses high gains for that
+  frame.
+* Unmatched detections start new tracks, which are reported once seen in several
+  frames; tracks missing for a few frames are coasted, then dropped (a pocketed ball,
+  or one hidden by a player).
 * A track is the cue ball when most of its detections were.
 
 ### Settled state
 
 Chosen option: "No tracked ball moves more than a threshold over a hold time", because
 displacement over a window is insensitive to per-frame noise and needs no velocity
-estimate. The table is settled when every reported track has moved less than 5 mm over
-the last 0.5 s and no track has appeared or disappeared in that time.
+estimate. The table is settled when, over the last 0.5 s, no track has appeared or
+disappeared and every track has drifted less than 5 mm (the mean of the window's
+first third against the mean of its last third) and strayed less than 10 mm from
+its median. Comparing means rather than single positions tolerates the few
+millimetres of jitter of a resting ball.
 
 ### Test data
 

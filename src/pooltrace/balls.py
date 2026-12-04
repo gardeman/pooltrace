@@ -64,8 +64,14 @@ CAMERA_SIDE = -0.3
 on the shadow side and are scored with the strict mask."""
 MIN_FILL = 0.8
 """Smallest share of a ball's ellipse that must be foreground."""
-MIN_RING_CLOTH = 0.65
-"""Smallest share of the ring (excluding known balls) that must be cloth."""
+MIN_RING_CLOTH_CANDIDATE = 0.65
+"""Smallest share of a candidate's ring (excluding known balls) that must be cloth for
+it to be accepted. Lenient, because in a cluster the first ball is scored before its
+neighbours are known."""
+MIN_RING_CLOTH = 0.78
+"""Smallest share of a ball's ring that must be cloth once every other ball is known.
+Balls score at least 0.82 on the labelled real stills and the renders; the edges of an
+arm, a hand or the cue reaching over the table score at most 0.74 on the real clips."""
 MIN_EDGE_DISTANCE = 0.6 * BALL_RADIUS_MM
 """A ball's centre is at least one radius from the cushion nose; the calibrated bed
 edge can lie a little inside the nose, so allow some slack."""
@@ -224,11 +230,32 @@ class BallDetector:
         )
         found = self._accept(labels, self._candidates(generous & ~self._off_bed))
         for _ in range(REFINE_ROUNDS):
-            found = [
-                self._fit(self._with_known(labels, found, skip=index), centre)
-                for index, (centre, _, _) in enumerate(found)
-            ]
-        return self._classify(view, found)
+            found = self._refit(labels, found)
+        return self._classify(view, self._validate(labels, found))
+
+    def _refit(
+        self, labels: _Labels, found: list[tuple[FloatArray, float, float]]
+    ) -> list[tuple[FloatArray, float, float]]:
+        """Refit every ball with all the others known."""
+        return [
+            self._fit(self._with_known(labels, found, skip=index), centre)
+            for index, (centre, _, _) in enumerate(found)
+        ]
+
+    def _validate(
+        self, labels: _Labels, found: list[tuple[FloatArray, float, float]]
+    ) -> list[tuple[FloatArray, float, float]]:
+        """Drop the worst ball while any fails the final ring test, re-scoring the rest.
+
+        Candidates on an arm or the cue can only pass acceptance by hiding each other's
+        rings; once the worst is dropped, the others are exposed and fail in turn.
+        """
+        while found:
+            worst = min(range(len(found)), key=lambda index: found[index][2])
+            if found[worst][2] >= MIN_RING_CLOTH:
+                break
+            found = self._refit(labels, found[:worst] + found[worst + 1 :])
+        return found
 
     def _candidates(self, mask: NDArray[np.bool_]) -> list[FloatArray]:
         distance = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
@@ -261,7 +288,9 @@ class BallDetector:
                 (
                     fit
                     for fit in scored
-                    if fit[1] >= MIN_FILL and fit[2] >= MIN_RING_CLOTH and self._on_bed(fit[0])
+                    if fit[1] >= MIN_FILL
+                    and fit[2] >= MIN_RING_CLOTH_CANDIDATE
+                    and self._on_bed(fit[0])
                 ),
                 key=lambda fit: -(fit[1] + fit[2]),
             )

@@ -5,8 +5,8 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M0 (capture and calibrate).** The live feed and table
-calibration work; ball detection, aiming and prediction come in later milestones.
+Status: **prototype, milestone M1 (balls).** The live feed, table calibration and ball
+detection and tracking work; aiming and prediction come in later milestones.
 
 ## Usage
 
@@ -26,13 +26,16 @@ uv run pooltrace intrinsics --pattern 9x6 --square-mm 25
 uv run pooltrace calibrate
 
 # 3. Live view: checks the calibration still matches, then shows the camera view
-#    with the outline and a top-down view. q quits.
+#    with the outline and every ball (numbered; the cue ball ringed in white) and a
+#    top-down view, and says whether the table has settled. q quits.
 uv run pooltrace run
 ```
 
 Use `--camera N` before the command to pick another webcam, for example
 `uv run pooltrace --camera 1 run`.
-`uv run pooltrace run --video clip.mp4` plays a recorded clip instead of the webcam.
+`uv run pooltrace run --video clip.mp4` plays a recorded clip instead of the webcam, and
+`--no-balls` shows the calibrated views without ball detection. Ball detection and
+tracking are described in [ADR-0005](doc/adr/0005-m1-ball-detection-and-tracking-design.md).
 
 Record raw clips at the table, for development and tests away from it. Recording
 first measures the frame rate the webcam really delivers (about a second), and keeps
