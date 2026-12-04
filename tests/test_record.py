@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from pooltrace import calibration as calib
-from pooltrace.capture import Camera, Recorder, RecordingError
+from pooltrace.capture import CODECS, Camera, CameraError, Recorder, RecordingError, measure_fps
 from pooltrace.outline import detect_playfield
 from pooltrace.table import STANDARD_SIZES
 from tests.synthetic import angled_camera, render_table
@@ -90,3 +90,58 @@ def test_stills_are_lossless_and_numbered_next_to_the_clip(
 def test_an_unknown_clip_format_is_refused(tmp_path: Path) -> None:
     with pytest.raises(RecordingError, match="unsupported clip format"):
         Recorder(tmp_path / "clip.mov", FPS)
+
+
+SMALL = np.zeros((48, 64, 3), dtype=np.uint8)
+
+
+def _write_timed(path: Path, recorder_fps: float, camera_fps: float, seconds: float) -> Recorder:
+    """Write frames timestamped as a camera delivering ``camera_fps`` would."""
+    with Recorder(path, recorder_fps) as recorder:
+        for index in range(round(camera_fps * seconds)):
+            recorder.write(SMALL, index / camera_fps)
+    return recorder
+
+
+@pytest.mark.parametrize("camera_fps", [10.0, 30.0, 60.0], ids=["slow", "matching", "fast"])
+def test_timed_clips_play_back_in_real_time(tmp_path: Path, camera_fps: float) -> None:
+    recorder = _write_timed(tmp_path / "timed.mp4", 30.0, camera_fps, seconds=2.0)
+
+    with Camera(str(tmp_path / "timed.mp4")) as playback:
+        played = len(list(playback.frames()))
+        playback_seconds = played / playback.fps
+    last_capture = (round(camera_fps * 2.0) - 1) / camera_fps
+    assert played == recorder.frames_written
+    # The clip lasts until the last frame was captured, plus that frame's own slot.
+    assert playback_seconds == pytest.approx(last_capture + 1 / 30, abs=1 / 30)
+
+
+def test_slow_cameras_repeat_frames_and_fast_ones_skip_them(tmp_path: Path) -> None:
+    slow = _write_timed(tmp_path / "slow.mp4", 30.0, 10.0, seconds=1.0)
+    fast = _write_timed(tmp_path / "fast.mp4", 30.0, 60.0, seconds=1.0)
+
+    assert slow.frames_repeated == 2 * 9  # every frame after the first written 3 times
+    assert slow.frames_skipped == 0
+    assert fast.frames_repeated == 0
+    assert fast.frames_written + fast.frames_skipped == 60  # every captured frame accounted for
+    assert fast.frames_written == pytest.approx(30, abs=1)
+
+
+def test_mp4_uses_the_best_codec_this_opencv_can_write(tmp_path: Path) -> None:
+    with Recorder(tmp_path / "clip.mp4", FPS) as recorder:
+        recorder.write(SMALL)
+    assert recorder.codec in CODECS[".mp4"]
+
+
+def test_the_delivered_frame_rate_is_measured_not_reported() -> None:
+    ticks = iter(np.arange(0.0, 10.0, 1 / 25))
+    frames = iter([SMALL] * 200)
+
+    fps = measure_fps(frames, seconds=1.0, clock=lambda: float(next(ticks)))
+
+    assert fps == pytest.approx(25.0)
+
+
+def test_measuring_a_camera_without_frames_fails() -> None:
+    with pytest.raises(CameraError, match="no frame"):
+        measure_fps(iter([]))

@@ -10,6 +10,7 @@ import argparse
 import itertools
 import logging
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,7 @@ import numpy as np
 
 from pooltrace import calibration as calib
 from pooltrace.ballsize import cue_ball_diameter_px
-from pooltrace.capture import Camera, CameraError, Recorder, RecordingError
+from pooltrace.capture import Camera, CameraError, Recorder, RecordingError, measure_fps
 from pooltrace.intrinsics import MIN_VIEWS, Intrinsics, calibrate, find_board
 from pooltrace.live import GREEN, RED, caption, draw_outline, render_live_views
 from pooltrace.manual import CornerPicker
@@ -223,20 +224,25 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     calibration = calib.load_calibration(Path(args.calibration))
-    source: int | str = args.video if args.video is not None else args.camera
+    live = args.video is None
+    source: int | str = args.camera if live else args.video
     with Camera(source, *calibration.intrinsics.image_size) as camera:
-        recorder = Recorder(Path(args.record), camera.fps) if args.record else None
+        recorder = None
+        if args.record:
+            recorder = Recorder(Path(args.record), _clip_fps(camera) if live else camera.fps)
         try:
-            _run_live(camera, calibration, recorder)
+            _run_live(camera, calibration, recorder, timed=live)
         finally:
             if recorder is not None:
                 recorder.close()
-                log.info("recorded %d frames to %s", recorder.frames_written, recorder.path)
+                _log_recording(recorder)
     cv2.destroyAllWindows()
     return 0
 
 
-def _run_live(camera: Camera, calibration: calib.Calibration, recorder: Recorder | None) -> None:
+def _run_live(
+    camera: Camera, calibration: calib.Calibration, recorder: Recorder | None, *, timed: bool
+) -> None:
     first = camera.read()
     drift = calib.check_drift(calibration, first)
     log.info("drift check: %s (%s)", drift.status.value, drift.reason)
@@ -250,7 +256,7 @@ def _run_live(camera: Camera, calibration: calib.Calibration, recorder: Recorder
     )
     for frame in itertools.chain([first], camera.frames()):
         if recorder is not None:
-            recorder.write(frame)
+            recorder.write(frame, time.monotonic() if timed else None)
         camera_view, top_down_view = render_live_views(frame, calibration, warning)
         cv2.imshow(title, camera_view)
         cv2.imshow("pooltrace: top-down", top_down_view)
@@ -272,21 +278,43 @@ def _recording_size(intrinsics_path: Path) -> tuple[int | None, int | None]:
     return calib.load_intrinsics(intrinsics_path).image_size
 
 
+def _clip_fps(camera: Camera) -> float:
+    """The frame rate the webcam actually delivers, rounded, for the clip."""
+    log.info("measuring the camera's frame rate...")
+    measured = measure_fps(camera.frames())
+    log.info("camera delivers %.1f fps (reports %.1f)", measured, camera.fps)
+    return float(max(1, round(measured)))
+
+
+def _log_recording(recorder: Recorder) -> None:
+    log.info(
+        "recorded %.1f s to %s (%s, %.0f fps; %d frames repeated, %d skipped to keep real time)",
+        recorder.seconds,
+        recorder.path,
+        recorder.codec or "nothing written",
+        recorder.fps,
+        recorder.frames_repeated,
+        recorder.frames_skipped,
+    )
+
+
 def cmd_record(args: argparse.Namespace) -> int:
     width, height = _recording_size(Path(args.intrinsics))
     window = "pooltrace record: s saves a still, q stops"
-    with Camera(args.camera, width, height) as camera, Recorder(Path(args.out), camera.fps) as rec:
-        limit = round(args.seconds * camera.fps) if args.seconds else None
-        for frame in camera.frames():
-            rec.write(frame)
-            status = f"REC {rec.frames_written / camera.fps:5.1f} s   stills: {rec.stills_saved}"
-            cv2.imshow(window, caption(frame, status, RED))
-            key = _key(RECORD_WAIT_MS)
-            if key == ord("s"):
-                log.info("saved still %s", rec.save_still(frame))
-            elif key in (ord("q"), KEY_ESCAPE) or (limit and rec.frames_written >= limit):
-                break
-        log.info("recorded %d frames (%.0f fps) to %s", rec.frames_written, camera.fps, rec.path)
+    with Camera(args.camera, width, height) as camera:
+        with Recorder(Path(args.out), _clip_fps(camera)) as rec:
+            for frame in camera.frames():
+                rec.write(frame, time.monotonic())
+                status = f"REC {rec.seconds:5.1f} s   stills: {rec.stills_saved}"
+                cv2.imshow(window, caption(frame, status, RED))
+                key = _key(RECORD_WAIT_MS)
+                if key == ord("s"):
+                    log.info("saved still %s", rec.save_still(frame))
+                elif key in (ord("q"), KEY_ESCAPE) or (
+                    args.seconds and rec.seconds >= args.seconds
+                ):
+                    break
+        _log_recording(rec)
     cv2.destroyAllWindows()
     return 0
 
