@@ -94,9 +94,10 @@ centres that are not pulled by shadows, neighbours or the cushion.
 | `pooltrace.tracking` | Tracks with stable IDs, smoothing and the settled state          |
 | `pooltrace.live`     | Drawing balls, IDs, the cue ball and the settled state           |
 
-1. **Cloth estimate:** a large median filter over the view (quarter size) gives the
-   local cloth colour, so the lamp's fall-off does not matter. Pixels past the bed
-   edge are left out of it.
+1. **Cloth estimate:** a weighted Gaussian blur over the bed pixels that have the cloth's
+   chromaticity gives the local cloth colour, so the lamp's fall-off does not matter
+   and large objects (a sleeve, a hand) never become "cloth". Shadows keep the cloth's
+   chromaticity and count; pixels past the bed edge do not.
 2. **Two masks:** the *strict* mask marks pixels whose chromaticity differs from the
    cloth, or that are much brighter or darker. Shadows keep the cloth's chromaticity,
    so they stay out of it, but so do the mid-tones of dark balls. The *generous* mask
@@ -115,10 +116,12 @@ centres that are not pulled by shadows, neighbours or the cushion.
    with their neighbours are found from what the known balls leave unexplained. Balls
    cannot overlap, and a centre is at least 0.6 R from the bed edge.
 6. **Refit and validate:** every ball is refitted with all other balls known, and while
-   any ball has less than 78% of its ring cloth, the worst is dropped and the rest are
-   re-scored. True balls score at least 0.82 once their neighbours are known; the edges
-   of an arm or the cue score at most 0.74, and a candidate inside an arm only passed
-   acceptance because those edges hid its ring, so it fails once they are dropped.
+   any ball has less than 72% of its ring cloth, the worst is dropped and the rest are
+   re-scored. A candidate on an arm can pass acceptance only while its neighbours on
+   the arm hide its ring, so it fails once they are dropped.
+7. **Explained blobs:** near each ball, the strict mask must be covered by the outlines
+   of accepted balls, apart from half a ball's area; a ball touching a hand, an arm or
+   the cue is dropped, while a thin line along a cushion does not count.
 
 ### Cue ball
 

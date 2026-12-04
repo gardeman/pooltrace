@@ -38,9 +38,15 @@ if TYPE_CHECKING:
 PX_PER_MM = 0.5
 """Resolution of the ball-plane view; a ball is about 29 px across."""
 CLOTH_SCALE = 0.25
-CLOTH_KERNEL = 21
-"""Median kernel (pixels of the quarter-size view) for the local cloth estimate; far
-larger than a cluster of balls, so the estimate follows the lamp's fall-off only."""
+CLOTH_SIGMA = 8.0
+"""Smoothing (pixels of the quarter-size view, about 64 mm) of the local cloth estimate,
+so it follows the lamp's fall-off but not individual balls."""
+MIN_CLOTH_WEIGHT = 1e-3
+"""Below this smoothed weight there is no cloth nearby and the median cloth is used."""
+CLOTH_CHROMA_LIMIT = 8.0
+"""Only pixels whose chromaticity is this close to the bed's median chromaticity feed
+the cloth estimate. Cloth in light or shade qualifies; balls, hands, sleeves and the
+cue do not, however large they are."""
 CHROMA_THRESHOLD = 12.0
 """Chromaticity distance (normalised RGB x 255) from the cloth that marks a ball.
 Shadows keep the cloth's chromaticity, so they stay below it."""
@@ -68,15 +74,25 @@ MIN_RING_CLOTH_CANDIDATE = 0.65
 """Smallest share of a candidate's ring (excluding known balls) that must be cloth for
 it to be accepted. Lenient, because in a cluster the first ball is scored before its
 neighbours are known."""
-MIN_RING_CLOTH = 0.78
+MIN_RING_CLOTH = 0.72
 """Smallest share of a ball's ring that must be cloth once every other ball is known.
-Balls score at least 0.82 on the labelled real stills and the renders; the edges of an
-arm, a hand or the cue reaching over the table score at most 0.74 on the real clips."""
+Balls score at least 0.82 on the labelled real stills and the renders, and 0.77 against
+a cushion on the real clips (the dark gap under the nose and a dark contact shadow);
+candidates on an arm or the cue whose neighbours have been dropped score lower."""
 MIN_EDGE_DISTANCE = 0.6 * BALL_RADIUS_MM
 """A ball's centre is at least one radius from the cushion nose; the calibrated bed
 edge can lie a little inside the nose, so allow some slack."""
 MIN_SEPARATION = 1.7 * BALL_RADIUS_MM
 """Balls cannot overlap: centres closer than this are the same ball."""
+MAX_UNEXPLAINED = 0.5
+"""Largest area of a ball's blob in the strict mask, near the ball and as a share of
+one ball's outline, that the accepted balls may leave uncovered. A hand, an arm or the
+cue on the cloth leaves far more; balls touching only each other leave almost none."""
+UNEXPLAINED_REACH = 2.5
+"""How far from a ball (in long semi-axes) its blob's uncovered pixels are counted, so
+a thin line along a cushion that a ball touches does not count against it."""
+EXPLAINED_SCALE = 1.15
+"""How far beyond its outline a ball explains strict-mask pixels (edges, highlights)."""
 KNOWN_SCALE = 1.05
 PAD_PX = 64
 EDGE_MARGIN_MM = 5.0
@@ -231,7 +247,8 @@ class BallDetector:
         found = self._accept(labels, self._candidates(generous & ~self._off_bed))
         for _ in range(REFINE_ROUNDS):
             found = self._refit(labels, found)
-        return self._classify(view, self._validate(labels, found))
+        found = self._validate(labels, found)
+        return self._classify(view, self._explained(strict & in_frame & ~self._off_bed, found))
 
     def _refit(
         self, labels: _Labels, found: list[tuple[FloatArray, float, float]]
@@ -241,6 +258,58 @@ class BallDetector:
             self._fit(self._with_known(labels, found, skip=index), centre)
             for index, (centre, _, _) in enumerate(found)
         ]
+
+    def _explained(
+        self, strict: NDArray[np.bool_], found: list[tuple[FloatArray, float, float]]
+    ) -> list[tuple[FloatArray, float, float]]:
+        """Drop balls in blobs that also hold something else (a hand, an arm, the cue).
+
+        Each connected blob of the strict (shadow-free) mask must be covered by the
+        outlines of the balls in it, apart from a small remainder.
+        """
+        if not found:
+            return found
+        _, blobs = cv2.connectedComponents(strict.astype(np.uint8), connectivity=8)
+        covered = np.zeros(strict.shape, dtype=np.uint8)
+        ball_area = 0.0
+        for centre, _, _ in found:
+            outline = self.outline(centre / self.px_per_mm)
+            major, minor = outline.semi_axes_px
+            ball_area = max(ball_area, math.pi * major * minor)
+            cv2.ellipse(
+                covered,
+                (round(centre[0] * 16), round(centre[1] * 16)),
+                (round(major * EXPLAINED_SCALE * 16), round(minor * EXPLAINED_SCALE * 16)),
+                outline.angle_deg,
+                0,
+                360,
+                1,
+                -1,
+                cv2.LINE_8,
+                4,
+            )
+        uncovered = (covered == 0) & strict
+        height, width = strict.shape
+        kept = []
+        for fit in found:
+            centre = fit[0]
+            major, _ = self.outline(centre / self.px_per_mm).semi_axes_px
+            reach = math.ceil(major * UNEXPLAINED_REACH)
+            x, y = round(centre[0]), round(centre[1])
+            top, left = max(y - reach, 0), max(x - reach, 0)
+            window = (
+                slice(top, min(y + reach + 1, height)),
+                slice(left, min(x + reach + 1, width)),
+            )
+            local_blobs = blobs[window]
+            ys, xs = np.mgrid[window]
+            near = (xs - centre[0]) ** 2 + (ys - centre[1]) ** 2 <= reach**2
+            own = set(np.unique(local_blobs[near & (covered[window] > 0) & strict[window]]))
+            own.discard(0)
+            leftover = near & uncovered[window] & np.isin(local_blobs, list(own))
+            if leftover.sum() <= MAX_UNEXPLAINED * ball_area:
+                kept.append(fit)
+        return kept
 
     def _validate(
         self, labels: _Labels, found: list[tuple[FloatArray, float, float]]
@@ -452,18 +521,8 @@ def foreground_masks(
     balls. The local cloth colour is estimated from ``bed`` pixels only (default:
     ``valid``), so the cushion face or rail seen past the bed does not tint it.
     """
-    height, width = view.shape[:2]
     on_bed = valid if bed is None else bed
-    estimate_from = view.copy()
-    if on_bed.any():
-        estimate_from[~on_bed] = np.median(view[on_bed], axis=0).astype(np.uint8)
-    small = cv2.resize(
-        estimate_from, None, fx=CLOTH_SCALE, fy=CLOTH_SCALE, interpolation=cv2.INTER_AREA
-    )
-    cloth_small = cv2.medianBlur(np.asarray(small, dtype=np.uint8), CLOTH_KERNEL)
-    cloth = np.asarray(
-        cv2.resize(cloth_small, (width, height), interpolation=cv2.INTER_LINEAR), dtype=np.uint8
-    )
+    cloth = _cloth_estimate(view, on_bed)
     pixels = view.astype(np.float32)
     cloth_float = cloth.astype(np.float32)
     total = pixels.sum(axis=2, keepdims=True) + 1
@@ -484,6 +543,40 @@ def foreground_masks(
         & valid
     )
     return _clean(generous), _clean(strict)
+
+
+def _chromaticity(pixels: NDArray[np.float32]) -> NDArray[np.float32]:
+    return np.asarray(pixels / (pixels.sum(axis=-1, keepdims=True) + 1), dtype=np.float32)
+
+
+def _cloth_estimate(view: Image, bed: NDArray[np.bool_]) -> Image:
+    """Local cloth colour: a smoothed average of the bed pixels that have cloth's colour.
+
+    A weighted (normalised) blur over pixels close to the bed's median chromaticity,
+    so large non-cloth objects such as an arm do not become "cloth".
+    """
+    height, width = view.shape[:2]
+    pixels = view.astype(np.float32)
+    if not bed.any():
+        return view.copy()
+    reference = np.median(_chromaticity(pixels[bed]), axis=0)
+    distance = np.linalg.norm(_chromaticity(pixels) - reference, axis=-1) * 255
+    weight = (bed & (distance < CLOTH_CHROMA_LIMIT)).astype(np.float32)
+    size = (max(1, round(width * CLOTH_SCALE)), max(1, round(height * CLOTH_SCALE)))
+    small_weight = cv2.resize(weight, size, interpolation=cv2.INTER_AREA)
+    small_sum = cv2.resize(pixels * weight[..., None], size, interpolation=cv2.INTER_AREA)
+    blurred_weight = cv2.GaussianBlur(small_weight, (0, 0), CLOTH_SIGMA)
+    blurred_sum = cv2.GaussianBlur(small_sum, (0, 0), CLOTH_SIGMA)
+    fallback = np.median(pixels[weight > 0] if weight.any() else pixels[bed], axis=0)
+    small_cloth = np.where(
+        blurred_weight[..., None] > MIN_CLOTH_WEIGHT,
+        blurred_sum / np.maximum(blurred_weight[..., None], MIN_CLOTH_WEIGHT),
+        fallback,
+    )
+    cloth = cv2.resize(
+        small_cloth.astype(np.float32), (width, height), interpolation=cv2.INTER_LINEAR
+    )
+    return np.asarray(np.clip(cloth, 0, 255), dtype=np.uint8)
 
 
 def _clean(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
