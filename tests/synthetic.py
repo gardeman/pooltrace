@@ -1,4 +1,4 @@
-"""Synthetic camera and scene rendering, giving ground truth for calibration tests."""
+"""Synthetic camera and scene rendering, giving ground truth for calibration and ball tests."""
 
 from __future__ import annotations
 
@@ -10,8 +10,11 @@ import cv2
 import numpy as np
 
 from pooltrace.intrinsics import Intrinsics
+from pooltrace.table import BALL_RADIUS_MM
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pooltrace.types import FloatArray, Image
 
 IMAGE_SIZE = (1280, 720)
@@ -20,10 +23,54 @@ RAIL = (30, 60, 110)
 CLOTH = (40, 140, 40)
 BALL = (235, 235, 235)
 RAIL_MM = 150.0
+WHITE = (235, 235, 235)
+SHADOW_SHADE = 0.5
+"""Cloth brightness under a ball's contact shadow."""
+SILHOUETTE_POINTS = 72
+CUSHION_NOSE_MM = 36.0
+"""Height of the cushion nose above the bed."""
+CUSHION_WIDTH_MM = 50.0
+CUSHION_UNDERCUT_MM = 15.0
+"""How far behind the nose the cushion face meets the bed."""
+CUSHION_FACE_SHADE = 0.65
+UNDERCUT_SHADE = 0.45
+"""Cloth brightness in the shade under the cushion nose."""
 SUBPIXEL_SHIFT = 4
 SUPERSAMPLE = 4
 """Scenes are drawn this many times larger and averaged down, so edges are anti-aliased
 by exact pixel coverage (``LINE_AA`` fills sit about 0.7 px outside the polygon)."""
+
+
+@dataclass(frozen=True)
+class BallStyle:
+    """How a synthetic ball is drawn: a solid colour with a white number spot, or a
+    white ball with a coloured band (stripe)."""
+
+    colour: tuple[int, int, int]
+    """BGR."""
+    striped: bool = False
+    band_angle_deg: float = 30.0
+
+
+CUE_STYLE = BallStyle(WHITE)
+_SOLID_COLOURS: tuple[tuple[int, int, int], ...] = (
+    (20, 200, 235),  # 1 yellow
+    (190, 70, 20),  # 2 blue
+    (35, 35, 210),  # 3 red
+    (120, 40, 90),  # 4 purple
+    (20, 120, 240),  # 5 orange
+    (50, 110, 20),  # 6 green
+    (35, 25, 120),  # 7 maroon
+)
+OBJECT_STYLES: tuple[BallStyle, ...] = (
+    *(BallStyle(colour) for colour in _SOLID_COLOURS),
+    BallStyle((25, 25, 25)),  # 8 black
+    *(
+        BallStyle(colour, striped=True, band_angle_deg=25.0 * index)
+        for index, colour in enumerate(_SOLID_COLOURS)
+    ),
+)
+"""The fifteen object balls, 1 to 15."""
 
 
 def true_intrinsics(fx: float = 900.0, fy: float = 905.0) -> Intrinsics:
@@ -33,6 +80,19 @@ def true_intrinsics(fx: float = 900.0, fy: float = 905.0) -> Intrinsics:
         dtype=np.float64,
     )
     return Intrinsics(matrix, np.zeros(5), IMAGE_SIZE, rms_error=0.0)
+
+
+HD_IMAGE_SIZE = (1920, 1080)
+
+
+def hd_intrinsics(fx: float = 1370.0) -> Intrinsics:
+    """A 1080p webcam with about a 70 degree horizontal field of view, like the table's."""
+    width, height = HD_IMAGE_SIZE
+    matrix = np.array(
+        [[fx, 0.0, width / 2 - 6.0], [0.0, fx, height / 2 + 4.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    return Intrinsics(matrix, np.zeros(5), HD_IMAGE_SIZE, rms_error=0.0)
 
 
 @dataclass(frozen=True)
@@ -115,16 +175,168 @@ def _fill(canvas: Image, polygon: FloatArray, colour: tuple[int, int, int]) -> N
     cv2.fillPoly(canvas, [points], colour, lineType=cv2.LINE_8, shift=SUBPIXEL_SHIFT)
 
 
+def ball_outline(camera: SyntheticCamera, centre_mm: FloatArray) -> FloatArray:
+    """Image outline of a ball (a sphere at ball height), from its tangent cone."""
+    centre3 = np.array([centre_mm[0], centre_mm[1], -BALL_RADIUS_MM])
+    towards = camera.centre - centre3
+    distance = float(np.linalg.norm(towards))
+    axis = towards / distance
+    circle_centre = centre3 + axis * BALL_RADIUS_MM**2 / distance
+    circle_radius = BALL_RADIUS_MM * math.sqrt(1 - (BALL_RADIUS_MM / distance) ** 2)
+    first = np.cross(axis, [0.0, 0.0, 1.0])
+    first /= np.linalg.norm(first)
+    second = np.cross(axis, first)
+    angles = np.linspace(0, 2 * np.pi, SILHOUETTE_POINTS, endpoint=False)
+    points = circle_centre + circle_radius * (
+        np.cos(angles)[:, None] * first + np.sin(angles)[:, None] * second
+    )
+    return camera.project(points)
+
+
+def _clip_to_band(
+    polygon: FloatArray, centre: FloatArray, normal: FloatArray, half: float
+) -> FloatArray:
+    """Part of a convex polygon within ``half`` of a line through ``centre``.
+
+    Sutherland-Hodgman clipping against the two sides of the band.
+    """
+    result = polygon
+    for sign in (1.0, -1.0):
+        clipped: list[FloatArray] = []
+        count = len(result)
+        for index in range(count):
+            current, following = result[index], result[(index + 1) % count]
+            inside_now = sign * float((current - centre) @ normal) <= half
+            inside_next = sign * float((following - centre) @ normal) <= half
+            if inside_now:
+                clipped.append(current)
+            if inside_now != inside_next:
+                a = sign * float((current - centre) @ normal) - half
+                b = sign * float((following - centre) @ normal) - half
+                clipped.append(current + (following - current) * a / (a - b))
+        result = np.array(clipped) if clipped else np.zeros((0, 2))
+    return result
+
+
+def _draw_ball(
+    canvas: Image, camera: SyntheticCamera, centre_mm: FloatArray, style: BallStyle
+) -> None:
+    outline = ball_outline(camera, centre_mm)
+    centre_px = camera.project(np.array([centre_mm[0], centre_mm[1], -BALL_RADIUS_MM]))[0]
+    radius_px = float(np.mean(np.hypot(*(outline - centre_px).T)))
+    if style.striped:
+        _fill(canvas, outline, WHITE)
+        angle = math.radians(style.band_angle_deg)
+        normal = np.array([-math.sin(angle), math.cos(angle)])
+        band = _clip_to_band(outline, centre_px, normal, 0.45 * radius_px)
+        if len(band) >= 3:
+            _fill(canvas, band, style.colour)
+    else:
+        _fill(canvas, outline, style.colour)
+        if style.colour != WHITE:
+            spot = centre_px + 0.3 * radius_px * np.array([0.6, 0.8])
+            angles = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+            _fill(
+                canvas,
+                spot + 0.3 * radius_px * np.column_stack([np.cos(angles), np.sin(angles)]),
+                WHITE,
+            )
+    highlight = centre_px - 0.35 * radius_px * np.array([0.5, 0.85])
+    angles = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+    _fill(
+        canvas,
+        highlight + 0.12 * radius_px * np.column_stack([np.cos(angles), np.sin(angles)]),
+        (250, 250, 250),
+    )
+
+
+def _draw_shadow(
+    canvas: Image, camera: SyntheticCamera, centre_mm: FloatArray, cloth: tuple[int, int, int]
+) -> None:
+    angles = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    footprint = np.column_stack(
+        [
+            centre_mm[0] + 0.95 * BALL_RADIUS_MM * np.cos(angles),
+            centre_mm[1] + 0.95 * BALL_RADIUS_MM * np.sin(angles),
+        ]
+    )
+    shade = tuple(round(channel * SHADOW_SHADE) for channel in cloth)
+    _fill(canvas, camera.project(footprint), (shade[0], shade[1], shade[2]))
+
+
+def _draw_cushions(
+    canvas: Image,
+    camera: SyntheticCamera,
+    length_mm: float,
+    width_mm: float,
+    cloth: tuple[int, int, int],
+) -> None:
+    """Cloth-covered cushions around the bed: a sloping face, visible where it faces the
+    camera, and a flat top at nose height. Up is towards the camera (negative z)."""
+    up = -CUSHION_NOSE_MM
+    # (nose start, nose end, outward unit vector) per side
+    sides = [
+        (np.array([0.0, 0.0]), np.array([length_mm, 0.0]), np.array([0.0, -1.0])),
+        (np.array([length_mm, 0.0]), np.array([length_mm, width_mm]), np.array([1.0, 0.0])),
+        (np.array([length_mm, width_mm]), np.array([0.0, width_mm]), np.array([0.0, 1.0])),
+        (np.array([0.0, width_mm]), np.array([0.0, 0.0]), np.array([-1.0, 0.0])),
+    ]
+    face_colour = tuple(round(channel * CUSHION_FACE_SHADE) for channel in cloth)
+    shade = tuple(round(channel * UNDERCUT_SHADE) for channel in cloth)
+    margin = CUSHION_UNDERCUT_MM
+    undercut = np.array(
+        [
+            [-margin, -margin],
+            [length_mm + margin, -margin],
+            [length_mm + margin, width_mm + margin],
+            [-margin, width_mm + margin],
+        ]
+    )
+    _fill(canvas, camera.project(undercut), (shade[0], shade[1], shade[2]))
+    bed = np.array([[0.0, 0.0], [length_mm, 0.0], [length_mm, width_mm], [0.0, width_mm]])
+    _fill(canvas, camera.project(bed), cloth)
+
+    def lifted(point: FloatArray, height: float) -> FloatArray:
+        return np.array([point[0], point[1], height])
+
+    for start, end, outward in sides:
+        nose_mid = lifted((start + end) / 2, up)
+        if float((camera.centre - nose_mid)[:2] @ outward) < 0:  # face looks at the camera
+            base = CUSHION_UNDERCUT_MM * outward
+            face = np.array(
+                [
+                    lifted(start, up),
+                    lifted(end, up),
+                    lifted(end + base, 0.0),
+                    lifted(start + base, 0.0),
+                ]
+            )
+            _fill(canvas, camera.project(face), (face_colour[0], face_colour[1], face_colour[2]))
+    for start, end, outward in sides:
+        back = CUSHION_WIDTH_MM * outward
+        top = np.array(
+            [lifted(start, up), lifted(end, up), lifted(end + back, up), lifted(start + back, up)]
+        )
+        _fill(canvas, camera.project(top), cloth)
+
+
 def render_table(
     camera: SyntheticCamera,
     length_mm: float,
     width_mm: float,
     balls: FloatArray | None = None,
     *,
+    styles: Sequence[BallStyle] | None = None,
+    cushions: bool = False,
     cloth: tuple[int, int, int] = CLOTH,
     seed: int = 0,
 ) -> Image:
-    """Render the playfield, rails and optional balls (Nx2 table mm) with noise and shading."""
+    """Render the playfield, rails and optional balls (Nx2 table mm) with noise and shading.
+
+    Balls are drawn with their true perspective outline, a contact shadow and a
+    highlight; ``styles`` gives each ball's look (default: all white, like a cue ball).
+    With ``cushions``, cloth-covered cushions surround the bed, as on a real table.
+    """
     width, height = camera.intrinsics.image_size
     canvas = np.full((height * SUPERSAMPLE, width * SUPERSAMPLE, 3), BACKGROUND, dtype=np.uint8)
     rail = np.array(
@@ -138,24 +350,19 @@ def render_table(
     _fill(canvas, camera.project(rail), RAIL)
     playfield = np.array([[0.0, 0.0], [length_mm, 0.0], [length_mm, width_mm], [0.0, width_mm]])
     _fill(canvas, camera.project(playfield), cloth)
+    if cushions:
+        _draw_cushions(canvas, camera, length_mm, width_mm, cloth)
     if balls is not None:
-        from pooltrace.table import BALL_RADIUS_MM  # noqa: PLC0415 - keeps the helper light
-
-        for ball in np.atleast_2d(balls):
-            centre3 = np.array([ball[0], ball[1], -BALL_RADIUS_MM])
-            centre_px = camera.project(centre3)[0]
-            distance = float(np.linalg.norm(centre3 - camera.centre))
-            radius_px = BALL_RADIUS_MM * camera.intrinsics.fx / distance
-            centre_canvas = _supersampled(centre_px) * (1 << SUBPIXEL_SHIFT)
-            cv2.circle(
-                canvas,
-                (round(centre_canvas[0]), round(centre_canvas[1])),
-                round(radius_px * SUPERSAMPLE * (1 << SUBPIXEL_SHIFT)),
-                BALL,
-                -1,
-                cv2.LINE_8,
-                SUBPIXEL_SHIFT,
-            )
+        positions = np.atleast_2d(balls)
+        looks = list(styles) if styles is not None else [CUE_STYLE] * len(positions)
+        for position in positions:
+            _draw_shadow(canvas, camera, position, cloth)
+        # Draw far balls first so nearer ones overlap them, as the camera sees them.
+        order = np.argsort(
+            [-np.linalg.norm(camera.centre[:2] - position) for position in positions]
+        )
+        for index in order:
+            _draw_ball(canvas, camera, positions[index], looks[index])
     image = cv2.resize(canvas, (width, height), interpolation=cv2.INTER_AREA)
     shading = np.linspace(0.85, 1.1, width, dtype=np.float64)[None, :, None]
     rng = np.random.default_rng(seed)
