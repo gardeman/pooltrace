@@ -178,7 +178,7 @@ placement, and real stills catch what renders miss.
 * Good, because hands, the cue and pockets are rejected by shape, without a separate
   classifier.
 * Good, because everything is testable in CI on synthetic renders and committed stills.
-* Bad, because detection takes about 130–250 ms per 1080p frame in Python, below the
+* Bad, because detection takes about 130–300 ms per 1080p frame in Python, below the
   15 fps target; speeding it up (cropping around tracks, fewer passes) is left to M4.
 * Bad, because the real stills' calibration uses an assumed focal length (a 70°
   field of view, no lens distortion), since the camera's own intrinsics are not in the
