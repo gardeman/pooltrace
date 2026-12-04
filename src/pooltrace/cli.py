@@ -1,4 +1,4 @@
-"""Command-line entry point: ``pooltrace intrinsics | calibrate | run`` (ADR-0004).
+"""Command-line entry point: ``pooltrace intrinsics | calibrate | run | record`` (ADR-0004).
 
 This is the thin GUI shell around the calibration core: windows and key handling only.
 Frame capture (``capture``) and live-view rendering (``live``) are tested separately.
@@ -7,6 +7,7 @@ Frame capture (``capture``) and live-view rendering (``live``) are tested separa
 from __future__ import annotations
 
 import argparse
+import itertools
 import logging
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ import numpy as np
 
 from pooltrace import calibration as calib
 from pooltrace.ballsize import cue_ball_diameter_px
-from pooltrace.capture import Camera, CameraError
+from pooltrace.capture import Camera, CameraError, Recorder, RecordingError
 from pooltrace.intrinsics import MIN_VIEWS, Intrinsics, calibrate, find_board
 from pooltrace.live import GREEN, RED, caption, draw_outline, render_live_views
 from pooltrace.manual import CornerPicker
@@ -43,12 +44,14 @@ KEY_ENTER = (13, 10)
 KEY_ESCAPE = 27
 KEY_SPACE = 32
 WAIT_MS = 30
+RECORD_WAIT_MS = 1
+"""Recording waits as little as possible for keys, so no camera frames are dropped."""
 SIZE_KEYS = {ord(size.name[0]): size for size in STANDARD_SIZES}
 """Keys 7, 8 and 9 pick a table size."""
 
 
-def _key() -> int:
-    return cv2.waitKey(WAIT_MS) & 0xFF
+def _key(wait_ms: int = WAIT_MS) -> int:
+    return cv2.waitKey(wait_ms) & 0xFF
 
 
 # pooltrace intrinsics
@@ -222,17 +225,68 @@ def cmd_run(args: argparse.Namespace) -> int:
     calibration = calib.load_calibration(Path(args.calibration))
     source: int | str = args.video if args.video is not None else args.camera
     with Camera(source, *calibration.intrinsics.image_size) as camera:
-        drift = calib.check_drift(calibration, camera.read())
-        log.info("drift check: %s (%s)", drift.status.value, drift.reason)
-        warning = ""
-        if drift.status is not calib.DriftStatus.OK:
-            warning = f"drift check {drift.status.value}: {drift.reason}; run pooltrace calibrate"
+        recorder = Recorder(Path(args.record), camera.fps) if args.record else None
+        try:
+            _run_live(camera, calibration, recorder)
+        finally:
+            if recorder is not None:
+                recorder.close()
+                log.info("recorded %d frames to %s", recorder.frames_written, recorder.path)
+    cv2.destroyAllWindows()
+    return 0
+
+
+def _run_live(camera: Camera, calibration: calib.Calibration, recorder: Recorder | None) -> None:
+    first = camera.read()
+    drift = calib.check_drift(calibration, first)
+    log.info("drift check: %s (%s)", drift.status.value, drift.reason)
+    warning = ""
+    if drift.status is not calib.DriftStatus.OK:
+        warning = f"drift check {drift.status.value}: {drift.reason}; run pooltrace calibrate"
+    title = (
+        "pooltrace: camera (s saves a still, q quits)"
+        if recorder
+        else "pooltrace: camera (q quits)"
+    )
+    for frame in itertools.chain([first], camera.frames()):
+        if recorder is not None:
+            recorder.write(frame)
+        camera_view, top_down_view = render_live_views(frame, calibration, warning)
+        cv2.imshow(title, camera_view)
+        cv2.imshow("pooltrace: top-down", top_down_view)
+        key = _key(RECORD_WAIT_MS if recorder else WAIT_MS)
+        if key == ord("s") and recorder is not None:
+            log.info("saved still %s", recorder.save_still(frame))
+        elif key in (ord("q"), KEY_ESCAPE):
+            break
+
+
+# pooltrace record
+
+
+def _recording_size(intrinsics_path: Path) -> tuple[int | None, int | None]:
+    """The calibrated image size, so clips match the calibration, or the camera default."""
+    if not intrinsics_path.exists():
+        log.info("no %s; recording at the camera's default size", intrinsics_path)
+        return None, None
+    return calib.load_intrinsics(intrinsics_path).image_size
+
+
+def cmd_record(args: argparse.Namespace) -> int:
+    width, height = _recording_size(Path(args.intrinsics))
+    window = "pooltrace record: s saves a still, q stops"
+    with Camera(args.camera, width, height) as camera, Recorder(Path(args.out), camera.fps) as rec:
+        limit = round(args.seconds * camera.fps) if args.seconds else None
         for frame in camera.frames():
-            camera_view, top_down_view = render_live_views(frame, calibration, warning)
-            cv2.imshow("pooltrace: camera (q quits)", camera_view)
-            cv2.imshow("pooltrace: top-down", top_down_view)
-            if _key() in (ord("q"), KEY_ESCAPE):
+            rec.write(frame)
+            status = f"REC {rec.frames_written / camera.fps:5.1f} s   stills: {rec.stills_saved}"
+            cv2.imshow(window, caption(frame, status, RED))
+            key = _key(RECORD_WAIT_MS)
+            if key == ord("s"):
+                log.info("saved still %s", rec.save_still(frame))
+            elif key in (ord("q"), KEY_ESCAPE) or (limit and rec.frames_written >= limit):
                 break
+        log.info("recorded %d frames (%.0f fps) to %s", rec.frames_written, camera.fps, rec.path)
     cv2.destroyAllWindows()
     return 0
 
@@ -257,7 +311,18 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="show the live feed and the top-down view")
     run.add_argument("--calibration", default="calibration.json")
     run.add_argument("--video", help="play a recorded video file instead of the webcam")
+    run.add_argument("--record", help="also save the raw frames to this clip (.mp4 or .avi)")
     run.set_defaults(handler=cmd_run)
+
+    record = commands.add_parser("record", help="record a raw clip and stills from the webcam")
+    record.add_argument("out", help="clip to write (.mp4 or .avi); stills are saved next to it")
+    record.add_argument("--seconds", type=float, help="stop after this long (default: until q)")
+    record.add_argument(
+        "--intrinsics",
+        default="intrinsics.json",
+        help="record at this calibration's image size, if the file exists",
+    )
+    record.set_defaults(handler=cmd_record)
     return parser
 
 
@@ -266,7 +331,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.handler(args))
-    except (CameraError, calib.CalibrationFileError, FileNotFoundError, ValueError) as error:
+    except (
+        CameraError,
+        RecordingError,
+        calib.CalibrationFileError,
+        FileNotFoundError,
+        ValueError,
+    ) as error:
         log.error("error: %s", error)  # noqa: TRY400 - a message, not a traceback, for users
         return 1
 

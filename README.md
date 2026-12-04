@@ -34,6 +34,15 @@ Use `--camera N` before the command to pick another webcam, for example
 `uv run pooltrace --camera 1 run`.
 `uv run pooltrace run --video clip.mp4` plays a recorded clip instead of the webcam.
 
+Record raw clips at the table, for development and tests away from it:
+
+```sh
+# Raw webcam clip at the calibrated size; s saves a still (clips/shot1-still-001.png), q stops.
+uv run pooltrace record clips/shot1.mp4
+# Or record while watching the live view.
+uv run pooltrace run --record clips/shot2.mp4
+```
+
 ## Scope
 
 ### Prototype goals (v1)

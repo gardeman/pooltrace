@@ -17,7 +17,8 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what
-  renders miss, such as cloth-covered cushions and lamp glare, so add new ones there.
+  renders miss, such as cloth-covered cushions and lamp glare, so add new ones there
+  (stills from `pooltrace record` are raw, lossless frames).
 - **What and why:** [`README.md`](README.md) holds the scope, requirements, targets
   and milestones. Read it before proposing designs.
 - **Decisions:** [`doc/adr/`](doc/adr/). Check the existing ADRs before suggesting

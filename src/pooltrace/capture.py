@@ -1,4 +1,4 @@
-"""Frame capture from a webcam or a recorded video file."""
+"""Frame capture from a webcam or a recorded video file, and recording clips and stills."""
 
 from __future__ import annotations
 
@@ -9,9 +9,16 @@ import numpy as np
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
     from types import TracebackType
 
     from pooltrace.types import Image
+
+
+DEFAULT_FPS = 30.0
+"""Used when the camera does not report its frame rate."""
+CODECS = {".mp4": "mp4v", ".avi": "MJPG"}
+"""Video container by file extension, and the codec written into it."""
 
 
 class CameraError(RuntimeError):
@@ -38,6 +45,12 @@ class Camera:
         if not self._is_file and height is not None:
             self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
 
+    @property
+    def fps(self) -> float:
+        """Frames per second the source reports, or ``DEFAULT_FPS``."""
+        fps = float(self._capture.get(cv2.CAP_PROP_FPS))
+        return fps if fps > 0 else DEFAULT_FPS
+
     def read(self) -> Image:
         ok, frame = self._capture.read()
         if not ok:
@@ -60,6 +73,66 @@ class Camera:
         self._capture.release()
 
     def __enter__(self) -> Camera:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+class RecordingError(RuntimeError):
+    """A clip or still could not be written."""
+
+
+class Recorder:
+    """Writes raw camera frames to a video clip, and stills next to it. Use as a context manager.
+
+    Frames are written as captured, without overlays, so clips can be played back with
+    ``pooltrace run --video`` and stills can become test frames. The clip's size is
+    taken from the first frame.
+    """
+
+    def __init__(self, path: Path, fps: float) -> None:
+        self.path = path
+        if path.suffix.lower() not in CODECS:
+            msg = f"unsupported clip format {path.suffix!r}; use {' or '.join(CODECS)}"
+            raise RecordingError(msg)
+        self._fps = fps
+        self._writer: cv2.VideoWriter | None = None
+        self.frames_written = 0
+        self.stills_saved = 0
+
+    def write(self, frame: Image) -> None:
+        if self._writer is None:
+            height, width = frame.shape[:2]
+            fourcc = cv2.VideoWriter.fourcc(*CODECS[self.path.suffix.lower()])
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._writer = cv2.VideoWriter(str(self.path), fourcc, self._fps, (width, height))
+            if not self._writer.isOpened():
+                msg = f"could not write video file {self.path}"
+                raise RecordingError(msg)
+        self._writer.write(frame)
+        self.frames_written += 1
+
+    def save_still(self, frame: Image) -> Path:
+        """Save the frame losslessly as ``<clip>-still-NNN.png`` and return its path."""
+        self.stills_saved += 1
+        path = self.path.with_name(f"{self.path.stem}-still-{self.stills_saved:03d}.png")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not cv2.imwrite(str(path), frame):
+            msg = f"could not write still {path}"
+            raise RecordingError(msg)
+        return path
+
+    def close(self) -> None:
+        if self._writer is not None:
+            self._writer.release()
+
+    def __enter__(self) -> Recorder:
         return self
 
     def __exit__(

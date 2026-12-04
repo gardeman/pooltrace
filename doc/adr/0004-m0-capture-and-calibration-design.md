@@ -79,9 +79,9 @@ needs a display.
 | `pooltrace.manual`       | Display-independent corner-click state machine                         |
 | `pooltrace.calibration`  | Building, saving, loading and drift-checking a calibration             |
 | `pooltrace.warp`         | Top-down warp of a camera frame                                        |
-| `pooltrace.capture`      | Frames from a webcam or a recorded video file                          |
+| `pooltrace.capture`      | Frames from a webcam or a video file; recording raw clips and stills   |
 | `pooltrace.live`         | Rendering of the live camera view and the top-down view                |
-| `pooltrace.cli`          | `pooltrace intrinsics`, `pooltrace calibrate`, `pooltrace run`         |
+| `pooltrace.cli`          | `pooltrace intrinsics`, `calibrate`, `run` and `record`                |
 
 Automatic and manual calibration produce the same thing, four image corners, and
 share one code path from there (`build_calibration`).
@@ -146,7 +146,10 @@ next one reads, so any step can be redone on its own.
 * `pooltrace run`: load the calibration, run the drift check, then show the live
   camera view with the outline and a top-down window. `--video` plays a recorded clip
   instead of the webcam, so the live view can be tested and developed without the
-  table.
+  table; `--record` also saves the raw frames.
+* `pooltrace record`: save a raw clip from the webcam at the calibrated image size,
+  with `s` saving lossless stills next to it, so clips and test frames can be
+  collected at the table for development away from it.
 
 ### Consequences
 
