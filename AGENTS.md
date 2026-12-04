@@ -8,8 +8,8 @@ here.
 
 pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
-- **Status:** specification / pre-prototype. There is no code, build or test setup
-  yet. When they are added, document the commands here.
+- **Status:** specification / pre-prototype. There is no application code or test
+  setup yet; the quality checks below are in place. Document new commands here.
 - **What and why:** [`README.md`](README.md) holds the scope, requirements, targets
   and milestones. Read it before proposing designs.
 - **Decisions:** [`doc/adr/`](doc/adr/). Check the existing ADRs before suggesting
@@ -43,6 +43,31 @@ Rules (from [ADR-0001](doc/adr/0001-record-architecture-decisions.md)):
   Options", with headings that match the option titles exactly. Write "Chosen option"
   as `"<title>", because <justification>`.
 - Link to other ADRs with relative Markdown links, not bare "ADR-000N" text.
+
+## Quality checks
+
+Static analysis runs in three layers, described in
+[ADR-0003](doc/adr/0003-static-analysis-and-quality-gates.md). All tools are `uv` dev
+dependencies, locked in `uv.lock`.
+
+| Task                                  | Command                                                      |
+| ------------------------------------- | ------------------------------------------------------------ |
+| Set up the environment and git hooks  | `uv sync && uv run pre-commit install`                       |
+| Run every check (same as CI)          | `uv run pre-commit run --all-files --hook-stage manual`      |
+| Format and lint                       | `uv run ruff format . && uv run ruff check --fix .`          |
+| Type check                            | `uv run mypy`                                                |
+| Add a dev tool                        | `uv add --dev <package>`                                     |
+| Accept a false-positive secret        | `uv run detect-secrets scan --baseline .secrets.baseline`    |
+
+- Claude Code hooks (`.claude/settings.json`) check each edited file and run the
+  repo-wide checks before you finish. When a hook reports findings, fix them; do not
+  work around the hook.
+- Never bypass the git hooks (`--no-verify`, `SKIP=`, `core.hooksPath`); the Bash hook
+  refuses these.
+- Fix lint and type errors rather than silencing them. When a suppression is
+  unavoidable, use a specific code (`# noqa: S603`, `# type: ignore[attr-defined]`)
+  with a short reason.
+- New checks go into `.pre-commit-config.yaml`, so they run in both git hooks and CI.
 
 ## Domain conventions
 

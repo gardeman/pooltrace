@@ -1,0 +1,117 @@
+# Git hooks and CI checks, see doc/adr/0003-static-analysis-and-quality-gates.md
+#
+# Every hook is local and runs the tool version locked in uv.lock via `uv run --frozen`.
+# Install the hooks:  uv run pre-commit install
+# Run everything:     uv run pre-commit run --all-files --hook-stage pre-push
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit, manual]
+fail_fast: false
+
+repos:
+  - repo: local
+    hooks:
+      # File hygiene (pre-commit-hooks)
+      - id: check-added-large-files
+        name: check for large files
+        entry: uv run --frozen check-added-large-files --enforce-all --maxkb=1000
+        language: system
+      - id: check-case-conflict
+        name: check for case conflicts
+        entry: uv run --frozen check-case-conflict
+        language: system
+      - id: check-merge-conflict
+        name: check for merge conflict markers
+        entry: uv run --frozen check-merge-conflict --assume-in-merge
+        language: system
+        types: [text]
+      - id: check-toml
+        name: check TOML syntax
+        entry: uv run --frozen check-toml
+        language: system
+        types: [toml]
+      - id: check-yaml
+        name: check YAML syntax
+        entry: uv run --frozen check-yaml
+        language: system
+        types: [yaml]
+      - id: detect-private-key
+        name: detect private keys
+        entry: uv run --frozen detect-private-key
+        language: system
+        types: [text]
+      - id: end-of-file-fixer
+        name: fix end of files
+        entry: uv run --frozen end-of-file-fixer
+        language: system
+        types: [text]
+      - id: trailing-whitespace
+        name: trim trailing whitespace
+        entry: uv run --frozen trailing-whitespace-fixer --markdown-linebreak-ext=md
+        language: system
+        types: [text]
+      - id: mixed-line-ending
+        name: normalise line endings
+        entry: uv run --frozen mixed-line-ending --fix=lf
+        language: system
+        types: [text]
+
+      # Python
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --fix
+        language: system
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy (whole project)
+        entry: uv run --frozen mypy
+        language: system
+        files: '(\.pyi?|^pyproject\.toml)$'
+        pass_filenames: false
+
+      # Secrets
+      - id: detect-secrets
+        name: detect secrets
+        entry: uv run --frozen detect-secrets-hook --baseline .secrets.baseline
+        language: system
+        exclude: '^(uv\.lock|\.secrets\.baseline)$'
+
+      # Dependencies
+      - id: uv-lock-check
+        name: uv.lock is in sync with pyproject.toml
+        entry: uv lock --check
+        language: system
+        files: '^(pyproject\.toml|uv\.lock)$'
+        pass_filenames: false
+
+      # GitHub Actions
+      - id: actionlint
+        name: actionlint
+        entry: uv run --frozen actionlint
+        language: system
+        files: '^\.github/workflows/.*\.ya?ml$'
+      - id: zizmor
+        name: zizmor
+        entry: uv run --frozen zizmor
+        language: system
+        files: '^\.github/(workflows/.*|dependabot)\.ya?ml$'
+
+      # Slower or networked checks: before push and in CI
+      - id: deptry
+        name: deptry (dependency hygiene)
+        entry: uv run --frozen deptry .
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+      - id: pip-audit
+        name: pip-audit (known vulnerabilities)
+        entry: scripts/audit-deps.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
