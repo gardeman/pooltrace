@@ -12,7 +12,8 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   `src/pooltrace/`. Document new commands here.
 - **Code layout:** a pure, tested core (`table`, `intrinsics`, `outline`, `pose`,
   `ballsize`, `manual`, `calibration`, `warp`) behind a thin OpenCV GUI shell
-  (`capture`, `cli`), see [ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
+  (`cli`), with capture (`capture`, which also reads video files) and live-view
+  rendering (`live`) kept testable, see [ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display.
 - **What and why:** [`README.md`](README.md) holds the scope, requirements, targets

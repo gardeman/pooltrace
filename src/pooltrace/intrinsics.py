@@ -98,8 +98,9 @@ def calibrate(
     if image_size is None or len(image_points) < MIN_VIEWS:
         msg = f"need at least {MIN_VIEWS} views with the checkerboard, got {len(image_points)}"
         raise ValueError(msg)
+    # k3 is left at zero: it only helps wide-angle lenses and overfits on ordinary webcams.
     rms, matrix, dist, _, _ = cv2.calibrateCamera(
-        object_points, image_points, image_size, None, None
+        object_points, image_points, image_size, None, None, flags=cv2.CALIB_FIX_K3
     )
     return Intrinsics(
         camera_matrix=np.asarray(matrix, dtype=np.float64),

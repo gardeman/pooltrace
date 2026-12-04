@@ -54,6 +54,9 @@ without a camera or a table, such as CI and agent worktrees.
 * Drift check
   * Re-detect the outline and compare corner positions
   * Feature matching against a stored reference frame
+* Application flow
+  * Separate commands for intrinsics, table calibration and the live view
+  * One interactive application with modes
 
 ## Decision Outcome
 
@@ -76,7 +79,8 @@ needs a display.
 | `pooltrace.manual`       | Display-independent corner-click state machine                         |
 | `pooltrace.calibration`  | Building, saving, loading and drift-checking a calibration             |
 | `pooltrace.warp`         | Top-down warp of a camera frame                                        |
-| `pooltrace.capture`      | Webcam access                                                          |
+| `pooltrace.capture`      | Frames from a webcam or a recorded video file                          |
+| `pooltrace.live`         | Rendering of the live camera view and the top-down view                |
 | `pooltrace.cli`          | `pooltrace intrinsics`, `pooltrace calibrate`, `pooltrace run`         |
 
 Automatic and manual calibration produce the same thing, four image corners, and
@@ -124,13 +128,20 @@ view), and the user is asked to recalibrate unless it is `ok`.
 
 ### Application flow
 
+Chosen option: "Separate commands for intrinsics, table calibration and the live view",
+because the three steps happen at very different frequencies (once per camera, once
+per table set-up, every session), each command stays small, and each writes a file the
+next one reads, so any step can be redone on its own.
+
 * `pooltrace intrinsics`: grab checkerboard views from the webcam (or read a folder of
   images) and save the intrinsics.
 * `pooltrace calibrate`: detect the table automatically, show the outline for
   confirmation or switch to clicking the four corners, measure the cue ball to snap the
   table size (or let the user pick 7, 8 or 9 ft), and save the calibration.
 * `pooltrace run`: load the calibration, run the drift check, then show the live
-  camera view with the outline and a top-down window.
+  camera view with the outline and a top-down window. `--video` plays a recorded clip
+  instead of the webcam, so the live view can be tested and developed without the
+  table.
 
 ### Consequences
 
@@ -232,6 +243,20 @@ view), and the user is asked to recalibrate unless it is `ok`.
 * Good, because it works with partial occlusion.
 * Bad, because the moving balls and players create false matches, and a reference
   image must be stored.
+
+### Application flow
+
+#### Separate commands for intrinsics, table calibration and the live view
+
+* Good, because each step can be repeated on its own, and its output is a file.
+* Good, because the commands are small and easy to script.
+* Bad, because the user has to run them in the right order the first time.
+
+#### One interactive application with modes
+
+* Good, because a first-time user is guided through every step.
+* Bad, because it is a larger GUI state machine, which is the part we cannot test.
+* Bad, because redoing one step means going through the application's menus.
 
 ## More Information
 

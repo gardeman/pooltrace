@@ -31,6 +31,7 @@ uv run pooltrace run
 
 Use `--camera N` before the command to pick another webcam, for example
 `uv run pooltrace --camera 1 run`.
+`uv run pooltrace run --video clip.mp4` plays a recorded clip instead of the webcam.
 
 ## Scope
 

@@ -1,7 +1,7 @@
 """Command-line entry point: ``pooltrace intrinsics | calibrate | run`` (ADR-0004).
 
-This is the thin GUI shell around the calibration core; it needs a display and a
-camera and is not covered by automated tests.
+This is the thin GUI shell around the calibration core: windows and key handling only.
+Frame capture (``capture``) and live-view rendering (``live``) are tested separately.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pooltrace import calibration as calib
 from pooltrace.ballsize import cue_ball_diameter_px
 from pooltrace.capture import Camera, CameraError
 from pooltrace.intrinsics import MIN_VIEWS, Intrinsics, calibrate, find_board
+from pooltrace.live import GREEN, RED, caption, draw_outline, render_live_views
 from pooltrace.manual import CornerPicker
 from pooltrace.outline import detect_playfield
 from pooltrace.pose import homography, orient_corners
@@ -42,29 +43,12 @@ KEY_ENTER = (13, 10)
 KEY_ESCAPE = 27
 KEY_SPACE = 32
 WAIT_MS = 30
-TOP_DOWN_PX_PER_MM = 0.4
 SIZE_KEYS = {ord(size.name[0]): size for size in STANDARD_SIZES}
 """Keys 7, 8 and 9 pick a table size."""
-GREEN = (0, 255, 0)
-RED = (0, 0, 255)
-YELLOW = (0, 255, 255)
 
 
 def _key() -> int:
     return cv2.waitKey(WAIT_MS) & 0xFF
-
-
-def _draw_outline(frame: Image, corners: FloatArray, colour: tuple[int, int, int]) -> Image:
-    shown = frame.copy()
-    polygon = corners.reshape(-1, 1, 2).round().astype(np.int32)
-    cv2.polylines(shown, [polygon], isClosed=True, color=colour, thickness=2)
-    return shown
-
-
-def _caption(frame: Image, text: str, colour: tuple[int, int, int] = YELLOW) -> Image:
-    shown = frame.copy()
-    cv2.putText(shown, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, colour, 2)
-    return shown
 
 
 # pooltrace intrinsics
@@ -86,7 +70,7 @@ def _grab_board_views(camera: Camera, pattern: tuple[int, int]) -> list[Image]:
             cv2.drawChessboardCorners(
                 shown, pattern, corners.astype(np.float32).reshape(-1, 1, 2), patternWasFound=True
             )
-        cv2.imshow(window, _caption(shown, f"views: {len(views)} (need {MIN_VIEWS}+)"))
+        cv2.imshow(window, caption(shown, f"views: {len(views)} (need {MIN_VIEWS}+)"))
         key = _key()
         if key == KEY_SPACE and corners is not None:
             views.append(frame)
@@ -134,7 +118,7 @@ def _pick_corners(frame: Image) -> FloatArray | None:
         for x, y in picker.points:
             cv2.circle(shown, (round(x), round(y)), 6, RED, 2)
         if picker.done:
-            shown = _draw_outline(shown, picker.corners(), GREEN)
+            shown = draw_outline(shown, picker.corners(), GREEN)
         cv2.imshow(window, shown)
         key = _key()
         if key in KEY_ENTER and picker.done:
@@ -152,11 +136,11 @@ def _find_corners(camera: Camera) -> tuple[FloatArray, calib.CornerSource] | Non
         detection = detect_playfield(frame)
         if detection.corners is not None:
             colour = GREEN if detection.confident else RED
-            shown = _draw_outline(frame, detection.corners, colour)
+            shown = draw_outline(frame, detection.corners, colour)
         else:
             shown = frame
         text = f"confidence {detection.confidence:.2f}: {detection.reason}"
-        cv2.imshow(window, _caption(shown, text))
+        cv2.imshow(window, caption(shown, text))
         key = cv2.waitKey(0) & 0xFF
         if key in KEY_ENTER and detection.corners is not None and detection.confident:
             cv2.destroyWindow(window)
@@ -188,7 +172,7 @@ def _confirm_size(frame: Image, guess: TableSize | None) -> TableSize | None:
     size = guess
     while True:
         text = f"table: {size.name}" if size else "table size unknown: press 7, 8 or 9"
-        cv2.imshow(window, _caption(frame, text))
+        cv2.imshow(window, caption(frame, text))
         key = _key()
         if key in SIZE_KEYS:
             size = SIZE_KEYS[key]
@@ -232,20 +216,17 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     calibration = calib.load_calibration(Path(args.calibration))
-    table_mm = (calibration.table.length_mm, calibration.table.width_mm)
-    with Camera(args.camera, *calibration.intrinsics.image_size) as camera:
+    source: int | str = args.video if args.video is not None else args.camera
+    with Camera(source, *calibration.intrinsics.image_size) as camera:
         drift = calib.check_drift(calibration, camera.read())
         log.info("drift check: %s (%s)", drift.status.value, drift.reason)
         warning = ""
         if drift.status is not calib.DriftStatus.OK:
             warning = f"drift check {drift.status.value}: {drift.reason}; run pooltrace calibrate"
         for frame in camera.frames():
-            shown = _draw_outline(frame, calibration.image_corners, GREEN)
-            if warning:
-                shown = _caption(shown, warning, RED)
-            cv2.imshow("pooltrace: camera (q quits)", shown)
-            view = top_down(frame, calibration.image_to_table, table_mm, TOP_DOWN_PX_PER_MM)
-            cv2.imshow("pooltrace: top-down", view)
+            camera_view, top_down_view = render_live_views(frame, calibration, warning)
+            cv2.imshow("pooltrace: camera (q quits)", camera_view)
+            cv2.imshow("pooltrace: top-down", top_down_view)
             if _key() in (ord("q"), KEY_ESCAPE):
                 break
     cv2.destroyAllWindows()
@@ -271,6 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="show the live feed and the top-down view")
     run.add_argument("--calibration", default="calibration.json")
+    run.add_argument("--video", help="play a recorded video file instead of the webcam")
     run.set_defaults(handler=cmd_run)
     return parser
 
