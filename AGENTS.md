@@ -8,8 +8,13 @@ here.
 
 pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
-- **Status:** specification / pre-prototype. There is no application code or test
-  setup yet; the quality checks below are in place. Document new commands here.
+- **Status:** prototype; milestone M0 (capture and calibrate) is implemented in
+  `src/pooltrace/`. Document new commands here.
+- **Code layout:** a pure, tested core (`table`, `intrinsics`, `outline`, `pose`,
+  `ballsize`, `manual`, `calibration`, `warp`) behind a thin OpenCV GUI shell
+  (`capture`, `cli`), see [ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
+  Keep GUI code in the shell and test new algorithms on synthetic renders
+  (`tests/synthetic.py`), since agents and CI have no camera or display.
 - **What and why:** [`README.md`](README.md) holds the scope, requirements, targets
   and milestones. Read it before proposing designs.
 - **Decisions:** [`doc/adr/`](doc/adr/). Check the existing ADRs before suggesting
@@ -56,6 +61,8 @@ dependencies, locked in `uv.lock`.
 | Run every check (same as CI)          | `uv run pre-commit run --all-files --hook-stage manual`      |
 | Format and lint                       | `uv run ruff format . && uv run ruff check --fix .`          |
 | Type check                            | `uv run mypy`                                                |
+| Run the tests                         | `uv run pytest`                                              |
+| Run the app                           | `uv run pooltrace --help`                                    |
 | Add a dev tool                        | `uv add --dev <package>`                                     |
 | Accept a false-positive secret        | `uv run detect-secrets scan --baseline .secrets.baseline`    |
 

@@ -5,7 +5,32 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **specification / pre-prototype.** Nothing runs yet.
+Status: **prototype, milestone M0 (capture and calibrate).** The live feed and table
+calibration work; ball detection, aiming and prediction come in later milestones.
+
+## Usage
+
+Requires [uv](https://docs.astral.sh/uv/). The calibration design is in
+[ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
+
+```sh
+uv sync
+
+# 1. Once per camera: hold a 9x6 checkerboard (25 mm squares) in front of the
+#    webcam; space grabs a view, enter calibrates after 5 or more views.
+uv run pooltrace intrinsics --pattern 9x6 --square-mm 25
+
+# 2. Calibrate the table: put the cue ball on the table, confirm the detected
+#    outline with enter (or press m and click the 4 corners), then confirm the size.
+uv run pooltrace calibrate
+
+# 3. Live view: checks the calibration still matches, then shows the camera view
+#    with the outline and a top-down view. q quits.
+uv run pooltrace run
+```
+
+Use `--camera N` before the command to pick another webcam, for example
+`uv run pooltrace --camera 1 run`.
 
 ## Scope
 

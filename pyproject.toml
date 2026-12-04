@@ -4,7 +4,13 @@ version = "0.0.0"
 description = "Live shot prediction for pool from a fixed, angled ceiling webcam."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "numpy>=2.4.6",
+    "opencv-python>=5.1.0.95",
+]
+
+[project.scripts]
+pooltrace = "pooltrace.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -20,6 +26,7 @@ dev = [
     "pip-audit",
     "pre-commit",
     "pre-commit-hooks",
+    "pytest>=9.2.0",
     "ruff",
     "zizmor",
 ]
@@ -66,7 +73,7 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004", "ARG"]
+"tests/**" = ["S101", "PLR2004", "PLR0913", "ARG"]
 ".claude/hooks/**" = ["S603", "S607", "T20"]
 
 [tool.ruff.lint.mccabe]
@@ -75,9 +82,13 @@ max-complexity = 10
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src", ".claude/hooks"]
+files = ["src", "tests", ".claude/hooks"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
 
 [tool.deptry]
 known_first_party = ["pooltrace", "_common"]
