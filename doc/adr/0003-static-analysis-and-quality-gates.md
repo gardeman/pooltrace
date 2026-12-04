@@ -1,7 +1,7 @@
 ---
 number: 3
 title: Static analysis and quality gates
-status: proposed
+status: accepted
 date: 2026-12-04
 ---
 
