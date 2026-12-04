@@ -1,0 +1,151 @@
+# pooltrace
+
+Live shot prediction for pool. A webcam watches the table; pooltrace detects the
+balls and the cue stick, predicts what happens if the player shoots along the current
+aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
+over the video in real time.
+
+Status: **specification / pre-prototype.** Nothing runs yet.
+
+## Scope
+
+### Prototype goals (v1)
+
+- Live overlay of the aim line, the first object-ball contact (ghost ball), the cue
+  ball's path after contact, the object ball's path, cushion bounces and pocket
+  outcomes.
+- Runs on one laptop (Apple Silicon Mac) with an existing USB webcam.
+- Works with the existing fixed ceiling camera, which is mounted **at an angle**.
+- The overlay is shown on the laptop screen, for spectators or a coach.
+
+### Non-goals (for now)
+
+- Spin and speed estimation (v1 predicts directions, not distances).
+- Identifying every ball by number, rule enforcement, scoring.
+- Mobile app, multi-camera setups.
+- Outputs other than the screen overlay (projector, laser, audio are later stages;
+  see [ADR-0002](doc/adr/0002-initial-prototype-architecture.md#outputs)).
+
+## Setup and constraints
+
+| Item    | Decision / constraint                                                        |
+| ------- | ---------------------------------------------------------------------------- |
+| Game    | Pool (8/9-ball), 6 pockets, 57.15 mm balls                                   |
+| Table   | 7, 8 or 9 ft; detected automatically (2:1 playfield)                          |
+| Camera  | Fixed, ceiling mounted, angled, cannot be moved                              |
+| Compute | Apple Silicon Mac; GPU via MPS/Core ML available for detection models        |
+| Stack   | Python 3.11+, OpenCV, NumPy; optional YOLO; pooltool for physics v2          |
+| Output  | Laptop window: camera view with overlay + top-down mini-map                  |
+
+## How it works
+
+1. **Auto-calibration** (before tracking): detect the table outline, pockets, table
+   size and camera pose; the user confirms, or clicks the corners if detection is
+   unsure. Saved to a file and re-checked at start-up.
+2. **Ball detection and tracking** in table coordinates (mm).
+3. **Cue detection**: the cue axis gives the aim direction through the cue ball.
+4. **Prediction**: physics simulation along the aim produces a shot prediction
+   (paths + events).
+5. **Output**: plugins render the shot prediction (v1: screen overlay).
+
+A simple state machine drives it: Idle → Aiming (cue near cue ball) → Shot in
+progress (overlay hidden) → Settled (positions refreshed) → Idle.
+
+## Functional requirements
+
+**F1 – Auto-calibration phase** ([ADR-0002](doc/adr/0002-initial-prototype-architecture.md#calibration))
+
+- Camera intrinsics: one-off checkerboard calibration (~5 min), stored per camera.
+- Table outline: segment the cloth, fit the 4 cushion lines, intersect for corners,
+  confirm the 6 pockets. Produces an image→table homography with no clicking.
+- Table size: 2:1 playfield; absolute scale from detected ball size (57.15 mm),
+  snapped to the nearest standard size (7 ft ≈ 1980 × 990 mm, 8 ft ≈ 2240 × 1120 mm,
+  9 ft ≈ 2540 × 1270 mm).
+- Camera pose: `solvePnP` from corners + intrinsics gives height and tilt, used for
+  the ball-height correction (ball centres sit 28.6 mm above the cloth).
+- Confidence and fallback: show the result for confirmation; fall back to clicking
+  corners or pockets when confidence is low.
+- Persistence and drift check: save; verify against the live frame on start-up.
+
+**F2 – Ball detection**
+
+- Detect all balls on the playing surface (colour/contour/Hough baseline; YOLO if
+  needed).
+- Classify at least cue ball vs object balls (v1); solids/stripes/8-ball is a
+  stretch goal.
+- Temporal tracking (IDs, smoothing) and a "table settled" state.
+
+**F3 – Cue stick detection and aim**
+
+- Detect the cue as a line segment near the cue ball (mask + line fit, Hough lines,
+  or a tip/butt keypoint model).
+- Aim direction is the cue axis, snapped through the cue ball centre within a
+  tolerance.
+- Smooth over a few frames; show a "locked" state when the aim is stable.
+
+**F4 – Shot prediction** ([ADR-0002](doc/adr/0002-initial-prototype-architecture.md#physics))
+
+- v1 (geometric): 2D ray cast, ghost-ball contact, object ball along the line of
+  centres, cue ball along the tangent line, mirror reflection at cushions, pocket
+  detection; up to N events (default 3).
+- v2 (physical): pooltool simulation with assumed or user-set speed and tip offset.
+
+**F5 – Screen overlay**
+
+- Paths drawn in table coordinates and warped back to the camera view, plus a
+  top-down mini-map.
+- Distinct styles for cue ball path, object ball path, contact points and pot/miss.
+
+**F6 – State machine** as described above.
+
+**F7 – Pluggable outputs** ([ADR-0002](doc/adr/0002-initial-prototype-architecture.md#outputs))
+
+| Output             | Stage          | Notes                                                                 |
+| ------------------ | -------------- | --------------------------------------------------------------------- |
+| Screen overlay     | v1             | Laptop, for spectators/coach                                          |
+| Video projector    | v2             | Table→projector homography; vision must mask its own projected lines |
+| Laser (ILDA galvo) | v3 experiment  | USB DAC (e.g. Helios); eye safety; class 3B/4 needs an SSM permit     |
+| Audio              | Idea           | Tone for aim quality; cues for pot/scratch                            |
+
+## Non-functional targets
+
+| Metric                                   | Target                                             |
+| ---------------------------------------- | -------------------------------------------------- |
+| Overlay frame rate                       | ≥ 15 fps                                           |
+| Latency (camera → overlay)               | < 150 ms                                           |
+| Ball position error                      | ≤ 10 mm on the table plane                         |
+| Aim angle error                          | ≤ 1°                                               |
+| Prediction correctness (v1, no cushion)  | contact ball + direction right in ≥ 90% of shots   |
+
+## Key risks
+
+- **Angled camera:** lower resolution at the far end, perspective error from ball
+  height, occlusion by players and other balls.
+- **Cue detection** is the hardest part and the most likely source of aim error; a 1°
+  error is roughly 4 cm over a 2 m path.
+- **Lighting and glare** under the table lamp break simple colour thresholds.
+- **Unknown speed and spin:** v1 shows where balls go, not how far.
+- **Performance:** detection and physics must fit the frame budget.
+
+## Milestones
+
+1. **M0 – Capture and calibrate:** live feed, auto-calibration with manual fallback,
+   top-down warp, saved calibration.
+2. **M1 – Balls:** detection and tracking, settled state.
+3. **M2 – Physics and overlay with manual aim:** drag the aim with the mouse.
+4. **M3 – Cue detection:** replace mouse aim with the detected cue.
+5. **M4 – Robustness:** recorded test clips, accuracy measurement, tuning.
+6. **M5 – Physical model:** pooltool, speed/spin controls.
+
+## Open questions
+
+- Camera coverage and resolution: grab a still frame to confirm all 6 pockets are
+  visible.
+- Record a set of test clips (various shots, lighting) early, so development can
+  happen away from the table.
+
+## Decisions
+
+Architecture decisions are recorded as [MADR](https://adr.github.io/madr/) ADRs in
+[`doc/adr/`](doc/adr/), managed with the [`adrs`](https://github.com/joshrotenberg/adrs)
+CLI.
