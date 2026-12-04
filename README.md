@@ -16,8 +16,9 @@ Requires [uv](https://docs.astral.sh/uv/). The calibration design is in
 ```sh
 uv sync
 
-# 1. Once per camera: hold a 9x6 checkerboard (25 mm squares) in front of the
-#    webcam; space grabs a view, enter calibrates after 5 or more views.
+# 1. Once per camera: print doc/checkerboard-9x6-25mm.pdf at 100% (A4), mount it
+#    flat and hold it in front of the webcam; space grabs a view, enter calibrates
+#    after 5 or more views.
 uv run pooltrace intrinsics --pattern 9x6 --square-mm 25
 
 # 2. Calibrate the table: put the cue ball on the table, confirm the detected
