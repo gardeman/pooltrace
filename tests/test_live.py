@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from pooltrace import calibration as calib
-from pooltrace.aim import ManualAim, predict_for_state
+from pooltrace.aim import ManualAim
 from pooltrace.capture import Camera, CameraError
 from pooltrace.live import (
     BALL_COLOUR,
@@ -23,6 +23,7 @@ from pooltrace.live import (
 )
 from pooltrace.outline import detect_playfield
 from pooltrace.pose import table_to_image
+from pooltrace.shot import Phase, ShotFollower, shot_overlay
 from pooltrace.table import STANDARD_SIZES
 from pooltrace.tracking import BallFollower
 from tests.synthetic import CUE_STYLE, OBJECT_STYLES, angled_camera, hd_intrinsics, render_table
@@ -177,20 +178,23 @@ def test_a_manual_aim_on_the_settled_clip_predicts_and_draws_the_shot(
 ) -> None:
     path, calibration, balls = ball_clip
     follower = BallFollower(calibration)
+    shots = ShotFollower(calibration)
     with Camera(str(path)) as camera:
         frames = list(camera.frames())
     for index, frame in enumerate(frames):
         state = follower.update(frame, index / BALL_CLIP_FPS)
+        view = shots.update(frame, state, index / BALL_CLIP_FPS)
     aim = ManualAim()
     aim.press(balls[1])  # the cue ball is at balls[0]
 
-    prediction = predict_for_state(state, aim, calibration.table)
+    overlay = shot_overlay(view, aim, calibration.table)
 
-    assert prediction is not None
-    assert prediction.object_ball is not None
-    struck = next(b for b in state.balls if b.id == prediction.object_ball)
+    assert view.phase is Phase.IDLE
+    assert overlay.prediction is not None
+    assert overlay.text.startswith("mouse aim: hits")
+    struck = next(b for b in view.balls if b.id == overlay.prediction.object_ball)
     assert np.hypot(*(struck.position_mm - balls[1])) < 10.0
     plain = render_live_views(frames[-1], calibration, state=state)
-    shown = add_shot_overlay(plain, calibration, prediction, aim.target_mm)
+    shown = add_shot_overlay(plain, calibration, overlay)
     assert not np.array_equal(shown[0], plain[0])
     assert not np.array_equal(shown[1], plain[1])

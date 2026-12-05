@@ -12,9 +12,11 @@ import cv2
 import numpy as np
 
 from pooltrace.overlay import (
+    DIM,
+    blend,
     camera_projection,
-    describe,
     draw_aim_point,
+    draw_cue_line,
     draw_prediction,
     top_down_projection,
 )
@@ -24,7 +26,7 @@ from pooltrace.warp import top_down
 
 if TYPE_CHECKING:
     from pooltrace.calibration import Calibration
-    from pooltrace.physics import ShotPrediction
+    from pooltrace.overlay import ShotOverlay
     from pooltrace.tracking import TableState
     from pooltrace.types import FloatArray, Image
 
@@ -37,7 +39,6 @@ MAGENTA = (255, 0, 255)
 CUE_COLOUR = WHITE
 BALL_COLOUR = MAGENTA
 """Object balls are ringed in magenta, which no ball or cloth colour comes close to."""
-AIM_HELP = "drag to aim; , . turn 0.1 deg; < > 1 deg; c clears"
 SETTLED_TEXT = "settled"
 MOVING_TEXT = "moving"
 
@@ -153,19 +154,23 @@ def footer(frame: Image, text: str, colour: tuple[int, int, int] = YELLOW) -> Im
 def add_shot_overlay(
     views: tuple[Image, Image],
     calibration: Calibration,
-    prediction: ShotPrediction | None,
-    aim_mm: FloatArray | None,
+    overlay: ShotOverlay,
     px_per_mm: float = TOP_DOWN_PX_PER_MM,
 ) -> tuple[Image, Image]:
-    """The camera and top-down views with the aim point, the prediction and its summary."""
+    """The camera and top-down views with the cue, the aim point, the prediction and the
+    summary line (ADR-0006, ADR-0007)."""
     camera_view, top_down_view = views
+    if overlay.cue_line_px is not None:
+        camera_view = draw_cue_line(camera_view, *overlay.cue_line_px)
     projections = (camera_projection(calibration), top_down_projection(px_per_mm))
     shown = []
     for view, project in zip((camera_view, top_down_view), projections, strict=True):
-        if prediction is not None:
-            view = draw_prediction(view, prediction, calibration.table, project)  # noqa: PLW2901 - each step returns a copy
-        if aim_mm is not None:
-            view = draw_aim_point(view, aim_mm, project)  # noqa: PLW2901 - each step returns a copy
-        shown.append(view)
-    text = describe(prediction) if prediction is not None else AIM_HELP
-    return footer(shown[0], text, WHITE), shown[1]
+        drawn = view
+        if overlay.prediction is not None:
+            drawn = draw_prediction(drawn, overlay.prediction, calibration.table, project)
+            if overlay.dimmed:
+                drawn = blend(view, drawn, DIM)
+        if overlay.aim_mm is not None:
+            drawn = draw_aim_point(drawn, overlay.aim_mm, project)
+        shown.append(drawn)
+    return footer(shown[0], overlay.text, WHITE), shown[1]

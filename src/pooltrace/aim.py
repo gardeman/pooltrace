@@ -1,4 +1,4 @@
-"""The manual aim of M2 and the shot prediction for a table state (ADR-0006).
+"""The manual aim of M2, the fallback when no cue is at the cue ball (ADR-0006, ADR-0007).
 
 The aim is a point on the table that the user drags in either view; the cue ball is
 shot from its centre through that point. Kept free of windows: the CLI forwards mouse
@@ -12,14 +12,12 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from pooltrace.physics import predict_shot, rotate
+from pooltrace.physics import rotate
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
-    from pooltrace.physics import ShotPrediction
-    from pooltrace.table import TableSize
-    from pooltrace.tracking import TableState, TrackedBall
+    from pooltrace.tracking import TrackedBall
     from pooltrace.types import FloatArray
 
 FINE_TURN_DEG = 0.1
@@ -102,23 +100,6 @@ class ManualAim:
         return on_mouse
 
 
-def cue_ball(state: TableState) -> TrackedBall | None:
-    """The cue ball's track, if the tracker has one."""
-    return next((ball for ball in state.balls if ball.is_cue), None)
-
-
-def predict_for_state(state: TableState, aim: ManualAim, table: TableSize) -> ShotPrediction | None:
-    """The prediction for the current aim, while the table is settled (ADR-0006).
-
-    ``None`` while balls move, without a cue ball, or without an aim.
-    """
-    if not state.settled:
-        return None
-    cue = cue_ball(state)
-    if cue is None:
-        return None
-    direction = aim.direction(cue.position_mm)
-    if direction is None:
-        return None
-    others = {ball.id: ball.position_mm for ball in state.balls if ball.id != cue.id}
-    return predict_shot(table, cue.position_mm, direction, others, cue_id=cue.id)
+def cue_ball(balls: Sequence[TrackedBall]) -> TrackedBall | None:
+    """The cue ball's track among ``balls``, if there is one."""
+    return next((ball for ball in balls if ball.is_cue), None)

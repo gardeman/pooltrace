@@ -79,11 +79,12 @@ because the cue must point at the cue ball to be an aim. Searching only the line
 through the ball makes the search one-dimensional and cheap, and ignores pale objects
 elsewhere: diamonds, cue racks, a cue lying on the table.
 
-1. **Ridge image:** a white top-hat of the grey image, in a window around the cue
-   ball, keeps bright structures narrower than about two shaft widths. A shaft
+1. **Ridge image:** a white top-hat of the grey image (square kernel), in a window
+   around the cue ball, keeps bright structures narrower than about two shaft widths. A shaft
    survives; the hand, the arm and the cloth's lamp glare mostly do not.
-2. **Radial search:** for every direction from the cue ball (0.5° steps), a strip along
-   the ray from just outside the ball to about 16 ball radii is scored. A sample counts
+2. **Radial search:** for every direction from the cue ball (1° steps, refined in 0.25°
+   steps around the best), a strip along the ray from just outside the ball to about
+   16 ball radii is scored. A sample counts
    as shaft where the strip's centre is brighter in the ridge image than both of its
    sides, so a blob wider than the strip (a hand) does not count. The best direction is
    the one with the largest share of shaft samples.
@@ -140,8 +141,9 @@ the M2 rule hid the overlay exactly while it was needed.
 * **Aiming:** a cue is found at the snapshot's cue ball; the prediction uses the
   snapshot and the cue's aim.
 * **Shot in progress:** a ball that is seen is more than 20 mm from its snapshot
-  position (or the cue ball is no longer seen near it while no cue covers it); the
-  overlay is hidden until the tracker says settled again.
+  position, or the cue ball has not been seen for three frames in a row (a struck cue
+  ball is blurred and often lost); the overlay is hidden until the tracker says
+  settled again.
 * **Idle:** settled, no cue at the cue ball; the mouse aim applies.
 
 ### Consequences

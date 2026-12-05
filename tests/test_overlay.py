@@ -15,6 +15,7 @@ from pooltrace.overlay import (
     OBJECT_PATH_COLOUR,
     POT_COLOUR,
     UNCERTAIN_COLOUR,
+    ShotOverlay,
     camera_projection,
     describe,
     draw_prediction,
@@ -130,9 +131,11 @@ def test_the_shot_overlay_adds_the_aim_point_and_summary_to_both_views(
     prediction = shot((400.0, 300.0), (1.0, 0.0), b1=(900.0, 330.0))
 
     camera_view, top_down_view = add_shot_overlay(
-        plain, calibration, prediction, np.array([1200.0, 300.0])
+        plain,
+        calibration,
+        ShotOverlay("mouse aim", prediction=prediction, aim_mm=np.array([1200.0, 300.0])),
     )
-    help_only, _ = add_shot_overlay(plain, calibration, None, None)
+    help_only, _ = add_shot_overlay(plain, calibration, ShotOverlay("help"))
 
     height = camera_view.shape[0]
     assert not np.array_equal(camera_view[height - 40 :], plain[0][height - 40 :])
