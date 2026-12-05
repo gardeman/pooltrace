@@ -47,6 +47,8 @@ class EventKind(enum.StrEnum):
     """The moving ball is potted (``other`` is the pocket index)."""
     MISS = "miss"
     """The cue ball ends its path without touching another ball."""
+    STOP = "stop"
+    """The ball comes to rest (physical model only, ADR-0009)."""
 
 
 @dataclass(frozen=True)
