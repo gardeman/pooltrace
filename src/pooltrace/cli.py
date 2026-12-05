@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from pooltrace import calibration as calib
+from pooltrace import replay as replay_mod
 from pooltrace.aim import ManualAim, cue_ball
 from pooltrace.ballsize import cue_ball_diameter_px
 from pooltrace.capture import Camera, CameraError, Recorder, RecordingError, measure_fps
@@ -322,6 +323,30 @@ def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibrati
         cv2.setMouseCallback(window, aim.mouse_callback(to_table))
 
 
+# pooltrace replay
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    labels = replay_mod.load_labels(Path(args.labels))
+    scores = []
+    for clip in args.clips:
+        with Camera(clip) as camera:
+            first = camera.read()
+            if args.calibration:
+                calibration = calib.load_calibration(Path(args.calibration))
+            else:
+                fov = args.fov if args.fov is not None else labels.assumed_fov_deg
+                calibration = replay_mod.assumed_calibration(first, fov, labels.table)
+            frames = itertools.chain([first], camera.frames())
+            records = replay_mod.replay(
+                frames, calibration, camera.fps, elevation_deg=args.cue_elevation
+            )
+        scores.append(replay_mod.score_clip(Path(clip).name, records, labels))
+        log.info("replayed %s (%d frames)", clip, len(records))
+    sys.stdout.write(replay_mod.format_report(scores) + "\n")
+    return 0
+
+
 # pooltrace record
 
 
@@ -406,6 +431,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"assumed cue elevation above horizontal (default {DEFAULT_ELEVATION_DEG:g})",
     )
     run.set_defaults(handler=cmd_run)
+
+    replay_cmd = commands.add_parser(
+        "replay", help="replay recorded clips through the pipeline and score labelled shots"
+    )
+    replay_cmd.add_argument("clips", nargs="+", help="clips to replay")
+    replay_cmd.add_argument("--labels", required=True, help="shot labels (JSON)")
+    replay_cmd.add_argument(
+        "--calibration", help="calibration file (default: from each clip's first frame)"
+    )
+    replay_cmd.add_argument(
+        "--fov", type=float, help="assumed horizontal field of view without a calibration file"
+    )
+    replay_cmd.add_argument(
+        "--cue-elevation", type=float, default=DEFAULT_ELEVATION_DEG, metavar="DEG"
+    )
+    replay_cmd.set_defaults(handler=cmd_replay)
 
     record = commands.add_parser("record", help="record a raw clip and stills from the webcam")
     record.add_argument("out", help="clip to write (.mp4 or .avi); stills are saved next to it")

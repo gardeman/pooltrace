@@ -169,3 +169,34 @@ def test_no_cue_ball_is_claimed_without_one() -> None:
 
     assert len(balls) == len(truth) - 1
     assert not any(ball.is_cue for ball in balls)
+
+
+def matched_error(found: list[Ball], truth: FloatArray) -> float:
+    positions = np.array([ball.position_mm for ball in found])
+    assert len(positions) == len(truth)
+    return max(float(np.min(np.hypot(*(positions - point).T))) for point in truth)
+
+
+def test_incremental_detection_follows_a_moved_ball_and_keeps_the_rest() -> None:
+    size = STANDARD_SIZES[0]
+    camera, calibration, truth, first = scene(size, 1700.0, 400.0)
+    detector = BallDetector(calibration)
+    full = BallDetector(calibration).detect(first)
+
+    same = detector.follow_view(detector.ball_plane_view(first), first.shape)
+    again = detector.follow_view(detector.ball_plane_view(first), first.shape)
+    moved_truth = truth.copy()
+    moved_truth[0] = moved_truth[0] + np.array([180.0, 60.0])  # the cue ball rolls on
+    moved = render_table(
+        camera, size.length_mm, size.width_mm,
+        in_calibration_frame(moved_truth, calibration, camera),  # its own inverse
+        styles=[CUE_STYLE, *OBJECT_STYLES], cushions=True, seed=0,
+    )  # fmt: skip
+    followed = detector.follow_view(detector.ball_plane_view(moved), moved.shape)
+
+    assert [b.position_mm.tolist() for b in same] == [b.position_mm.tolist() for b in full]
+    assert [b.position_mm.tolist() for b in again] == [b.position_mm.tolist() for b in same]
+    assert matched_error(followed, moved_truth) < 10.0
+    assert sum(b.is_cue for b in followed) == 1
+    cue = next(b for b in followed if b.is_cue)
+    assert np.hypot(*(cue.position_mm - moved_truth[0])) < 10.0

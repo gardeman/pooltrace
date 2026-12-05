@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pooltrace.balls import BallDetector
+from pooltrace.motion import StreakFinder, merge_blurred
+from pooltrace.table import BALL_RADIUS_MM
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -38,6 +40,15 @@ MANOEUVRE_MM = 15.0
 with ``MANOEUVRE_ALPHA`` and ``MANOEUVRE_BETA`` instead of the smoothing gains."""
 MANOEUVRE_ALPHA = 0.9
 MANOEUVRE_BETA = 0.6
+REACQUIRE_MM = 2 * BALL_RADIUS_MM
+"""A ball at rest that was not seen in the last frame is matched only this close to where
+it was: it cannot have moved while hidden, so a far detection belongs to something else
+(ADR-0008)."""
+CUE_GRACE_FRAMES = 2
+REST_SPEED_MM_S = 100.0
+"""Below this speed a track is at rest."""
+STREAK_SPEED_MM_S = 200.0
+"""Tracks moving at least this fast may take a motion streak as their measurement."""
 GATE_MIN_MM = 80.0
 """Distance between a prediction and a detection that always matches."""
 MAX_SPEED_MM_S = 5000.0
@@ -96,27 +107,45 @@ class BallTracker:
         self._next_id = 1
         self._time: float | None = None
 
-    def update(self, balls: Sequence[Ball], timestamp: float) -> list[TrackedBall]:
-        """Add one frame's detections (taken at ``timestamp`` seconds); return the tracks."""
+    def update(
+        self, balls: Sequence[Ball], timestamp: float, streaks: Sequence[FloatArray] = ()
+    ) -> list[TrackedBall]:
+        """Add one frame's detections (taken at ``timestamp`` seconds); return the tracks.
+
+        ``streaks`` are motion-blob centroids (table mm) that moving tracks without a
+        detection may take as their measurement (ADR-0008).
+        """
         dt = 0.0 if self._time is None else max(timestamp - self._time, 0.0)
         self._time = timestamp
         predicted = [track.position + track.velocity * dt for track in self._tracks]
         gate = GATE_MIN_MM + MAX_SPEED_MM_S * dt
+        gates = [REACQUIRE_MM if _held_in_place(track) else gate for track in self._tracks]
+        # Established tracks choose first, so a blurred ball's duplicate detection cannot
+        # start a new track that then takes the ball over.
         pairs = sorted(
-            (float(np.hypot(*(ball.position_mm - prediction))), track_index, ball_index)
+            (
+                not self._tracks[track_index].confirmed,
+                float(np.hypot(*(ball.position_mm - prediction))),
+                track_index,
+                ball_index,
+            )
             for track_index, prediction in enumerate(predicted)
             for ball_index, ball in enumerate(balls)
         )
         matched_tracks: set[int] = set()
         matched_balls: set[int] = set()
-        for distance, track_index, ball_index in pairs:
-            if distance > gate:
-                break
+        for _, distance, track_index, ball_index in pairs:
+            if distance > gates[track_index]:
+                continue
             if track_index in matched_tracks or ball_index in matched_balls:
                 continue
             matched_tracks.add(track_index)
             matched_balls.add(ball_index)
-            self._correct(self._tracks[track_index], predicted[track_index], balls[ball_index], dt)
+            self._correct(
+                self._tracks[track_index], predicted[track_index], balls[ball_index].position_mm,
+                dt, cue=balls[ball_index].is_cue,
+            )  # fmt: skip
+        self._use_streaks(streaks, balls, predicted, matched=matched_tracks, gate=gate, dt=dt)
         visible = set()
         kept: list[_Track] = []
         for index, track in enumerate(self._tracks):
@@ -153,16 +182,66 @@ class BallTracker:
             if track.confirmed
         ]
 
+    def _use_streaks(  # noqa: PLR0913 - the matching state of one update
+        self,
+        streaks: Sequence[FloatArray],
+        balls: Sequence[Ball],
+        predicted: list[FloatArray],
+        *,
+        matched: set[int],
+        gate: float,
+        dt: float,
+    ) -> None:
+        """Let moving tracks without a detection take the nearest streak in their gate."""
+        free = [
+            streak
+            for streak in streaks
+            if all(
+                float(np.hypot(*(streak - ball.position_mm))) > 2 * BALL_RADIUS_MM for ball in balls
+            )
+        ]
+        pairs = sorted(
+            (float(np.hypot(*(streak - predicted[index]))), index, streak_index)
+            for index, track in enumerate(self._tracks)
+            if index not in matched and track.confirmed and _speed(track) >= STREAK_SPEED_MM_S
+            for streak_index, streak in enumerate(free)
+        )
+        used: set[int] = set()
+        for distance, index, streak_index in pairs:
+            if distance > gate or index in matched or streak_index in used:
+                continue
+            matched.add(index)
+            used.add(streak_index)
+            track = self._tracks[index]
+            self._correct(track, predicted[index], free[streak_index], dt, cue=track.is_cue)
+
     @staticmethod
-    def _correct(track: _Track, prediction: FloatArray, ball: Ball, dt: float) -> None:
-        residual = ball.position_mm - prediction
+    def _correct(
+        track: _Track, prediction: FloatArray, position: FloatArray, dt: float, *, cue: bool
+    ) -> None:
+        residual = position - prediction
         alpha, beta = _gains(track.hits, float(np.hypot(*residual)))
         track.position = prediction + alpha * residual
         if dt > 0:
             track.velocity = track.velocity + beta * residual / dt
         track.hits += 1
         track.missed = 0
-        track.cue_votes += int(ball.is_cue)
+        track.cue_votes += int(cue)
+
+
+def _held_in_place(track: _Track) -> bool:
+    """Whether a hidden track is at rest, so it may only be re-acquired where it was.
+
+    The cue ball is exempt for its first ``CUE_GRACE_FRAMES`` unseen frames: the cue tip
+    often hides it just before the stroke that sends it away.
+    """
+    if track.missed == 0 or _speed(track) >= REST_SPEED_MM_S:
+        return False
+    return not (track.is_cue and track.missed <= CUE_GRACE_FRAMES)
+
+
+def _speed(track: _Track) -> float:
+    return float(np.hypot(*track.velocity))
 
 
 def _gains(hits: int, residual_mm: float) -> tuple[float, float]:
@@ -233,8 +312,17 @@ class BallFollower:
         self.detector = BallDetector(calibration)
         self.tracker = BallTracker()
         self.monitor = SettleMonitor()
+        self.streaks = StreakFinder(self.detector.px_per_mm, self.detector.off_bed)
 
     def update(self, frame: Image, timestamp: float) -> TableState:
         """Process the frame captured at ``timestamp`` seconds."""
-        balls = self.tracker.update(self.detector.detect(frame), timestamp)
-        return TableState(balls=balls, settled=self.monitor.update(balls, timestamp))
+        view = self.detector.ball_plane_view(frame)
+        streaks = self.streaks.streaks(view)
+        detections = merge_blurred(self.detector.follow_view(view, frame.shape), streaks)
+        balls = self.tracker.update(
+            detections, timestamp, [streak.centre_mm for streak in streaks if streak.blurred]
+        )
+        settled = self.monitor.update(balls, timestamp)
+        if settled:
+            self.streaks.set_background(view, [ball.position_mm for ball in balls])
+        return TableState(balls=balls, settled=settled)

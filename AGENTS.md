@@ -9,8 +9,8 @@ here.
 pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
 - **Status:** prototype; milestones M0 (capture and calibrate), M1 (balls), M2
-  (physics and overlay with manual aim) and M3 (cue detection) are implemented in
-  `src/pooltrace/`. Document new commands here.
+  (physics and overlay with manual aim), M3 (cue detection) and M4 (robustness) are
+  implemented in `src/pooltrace/`. Document new commands here.
 - **Code layout:** a pure, tested core (`table`, `intrinsics`, `outline`, `pose`,
   `ballsize`, `manual`, `calibration`, `warp`) behind a thin OpenCV GUI shell
   (`cli`), with capture (`capture`, which also reads video files) and live-view
@@ -23,7 +23,12 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   [ADR-0006](doc/adr/0006-m2-shot-prediction-and-manual-aim-design.md). The cue is
   found and turned into an aim in `cue`, and `shot` follows the phases of play and
   picks the aim source, see [ADR-0007](doc/adr/0007-m3-cue-detection-and-aim-design.md);
-  the synthetic renderer draws a cue with `cue=CueStick(...)`.
+  the synthetic renderer draws a cue with `cue=CueStick(...)`. Live detection is
+  incremental (`BallDetector.follow_view`), fast balls are followed with motion
+  streaks (`motion`), and `replay` scores recorded clips against shot labels, see
+  [ADR-0008](doc/adr/0008-m4-robustness-measurement-and-speed-design.md). Measure
+  pipeline changes with `uv run pooltrace replay clips/m1/*.mp4 --labels
+  tests/data/m1-shots.json` (the clips are local, not in git).
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what
