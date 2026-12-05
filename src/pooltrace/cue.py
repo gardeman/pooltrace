@@ -75,6 +75,8 @@ class CueSighting:
     """Where the visible shaft starts, next to the ball."""
     end_px: FloatArray
     """Where the visible shaft ends (the bridge hand, an arm, or the search limit)."""
+    elevation_deg: float = DEFAULT_ELEVATION_DEG
+    """The elevation the aim was computed for."""
 
 
 def aim_from_line(
@@ -227,6 +229,7 @@ class CueDetector:
             line_direction_px=direction,
             tip_px=tip + window.origin,
             end_px=end + window.origin,
+            elevation_deg=self.elevation_deg,
         )
 
 
@@ -327,6 +330,8 @@ class CueAim:
     """At least ``LOCK_SAMPLES`` recent sightings agree within ``LOCK_SPREAD_DEG``."""
     sighting: CueSighting
     """The latest sighting, for drawing."""
+    elevation_deg: float = DEFAULT_ELEVATION_DEG
+    """Median elevation of the recent sightings."""
 
 
 class AimSmoother:
@@ -334,7 +339,7 @@ class AimSmoother:
 
     def __init__(self, window_s: float = SMOOTHING_S) -> None:
         self.window_s = window_s
-        self._recent: deque[tuple[float, float]] = deque()
+        self._recent: deque[tuple[float, float, float]] = deque()
         self._latest: CueSighting | None = None
 
     def reset(self) -> None:
@@ -346,18 +351,20 @@ class AimSmoother:
         while self._recent and self._recent[0][0] < timestamp - self.window_s:
             self._recent.popleft()
         if sighting is not None:
-            self._recent.append((timestamp, math.atan2(sighting.aim[1], sighting.aim[0])))
+            angle = math.atan2(sighting.aim[1], sighting.aim[0])
+            self._recent.append((timestamp, angle, sighting.elevation_deg))
             self._latest = sighting
         if not self._recent or self._latest is None:
             return None
         latest = self._recent[-1][1]
         # Unwrap around the latest angle so the median does not straddle ±180°.
-        angles = np.array([latest + _wrap(angle - latest) for _, angle in self._recent])
+        angles = np.array([latest + _wrap(angle - latest) for _, angle, _ in self._recent])
+        elevation = float(np.median([e for _, _, e in self._recent]))
         median = float(np.median(angles))
         spread = float(np.max(np.abs(angles - median)))
         locked = len(angles) >= LOCK_SAMPLES and math.degrees(spread) <= LOCK_SPREAD_DEG
         aim = np.array([math.cos(median), math.sin(median)])
-        return CueAim(aim=aim, locked=locked, sighting=self._latest)
+        return CueAim(aim=aim, locked=locked, sighting=self._latest, elevation_deg=elevation)
 
 
 def _wrap(angle: float) -> float:

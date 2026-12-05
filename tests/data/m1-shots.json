@@ -1,0 +1,150 @@
+{
+ "description": "Shots in the clips of clips/m1 (not in git), for pooltrace replay. Positions and directions are table millimetres and degrees (from +x towards +y) under the calibration given below. stroke_s: the first frame in which the cue ball has left its spot (no detection within 6 mm of it). cue_ball_mm: its median detected rest position before the stroke. cue_travel_deg: a line fit through the centroids of the cue ball's motion streaks before its first contact, found by differencing each frame against a frame 0.15 s before the stroke (independently of the ball detector) and checked on overlays; where fewer than three streaks exist the rest position is included (cue_travel_points counts the points). first_contact_mm: the rest position of the first ball the cue ball moved; contact_s: the first frame in which that ball had left its spot (no detection within 8 mm in two frames). object_deg: the same line fit through that ball's streaks after contact, where it could be measured. false_shots lists times where play paused but nothing was struck.",
+ "calibration": {
+  "from": "first frame of each clip (detect_playfield)",
+  "assumed_horizontal_fov_deg": 70.0,
+  "table": "7ft"
+ },
+ "shots": [
+  {
+   "clip": "break.mp4",
+   "stroke_s": 7.379,
+   "cue_ball_mm": [
+    698.2,
+    311.6
+   ],
+   "cue_travel_deg": 14.2,
+   "cue_travel_points": 3,
+   "first_contact_mm": [
+    1128.1,
+    450.5
+   ],
+   "object_deg": null,
+   "note": "break; only two streak frames before the rack, so the rest position is used too; the head ball's direction is not labelled",
+   "contact_s": 7.483
+  },
+  {
+   "clip": "shot1.mp4",
+   "stroke_s": 3.138,
+   "cue_ball_mm": [
+    654.0,
+    933.6
+   ],
+   "cue_travel_deg": -55.6,
+   "cue_travel_points": 10,
+   "first_contact_mm": [
+    1225.7,
+    71.7
+   ],
+   "object_deg": null,
+   "note": "object ball frozen against the top cushion; its direction is not labelled",
+   "contact_s": 3.517
+  },
+  {
+   "clip": "shot2.mp4",
+   "stroke_s": 1.69,
+   "cue_ball_mm": [
+    180.5,
+    470.7
+   ],
+   "cue_travel_deg": 49.8,
+   "cue_travel_points": 3,
+   "first_contact_mm": [
+    434.5,
+    746.7
+   ],
+   "object_deg": null,
+   "note": "near-full hit; the object ball's streak before the cushion is too faint to measure",
+   "contact_s": 1.759
+  },
+  {
+   "clip": "shot2.mp4",
+   "stroke_s": 17.655,
+   "cue_ball_mm": [
+    221.8,
+    746.8
+   ],
+   "cue_travel_deg": 8.9,
+   "cue_travel_points": 4,
+   "first_contact_mm": [
+    1349.1,
+    935.9
+   ],
+   "object_deg": -6.3,
+   "note": "",
+   "contact_s": 17.862
+  },
+  {
+   "clip": "shot3.mp4",
+   "stroke_s": 2.31,
+   "cue_ball_mm": [
+    1350.4,
+    482.9
+   ],
+   "cue_travel_deg": -179.3,
+   "cue_travel_points": 6,
+   "first_contact_mm": [
+    616.5,
+    412.6
+   ],
+   "object_deg": null,
+   "note": "very thin hit: the object ball is barely moved",
+   "contact_s": 2.621
+  },
+  {
+   "clip": "shot3.mp4",
+   "stroke_s": 12.724,
+   "cue_ball_mm": [
+    674.2,
+    173.9
+   ],
+   "cue_travel_deg": 24.2,
+   "cue_travel_points": 8,
+   "first_contact_mm": null,
+   "object_deg": null,
+   "note": "the first contact happens near the bottom-right corner, partly out of the measured window; not labelled",
+   "contact_s": null
+  },
+  {
+   "clip": "shot3.mp4",
+   "stroke_s": 24.379,
+   "cue_ball_mm": [
+    1511.2,
+    825.8
+   ],
+   "cue_travel_deg": -142.0,
+   "cue_travel_points": 2,
+   "first_contact_mm": [
+    1263.0,
+    576.1
+   ],
+   "object_deg": -105.2,
+   "note": "one streak frame before contact, so the cue-ball direction uses the rest position and is less certain",
+   "contact_s": 24.448
+  },
+  {
+   "clip": "shot4.mp4",
+   "stroke_s": 17.793,
+   "cue_ball_mm": [
+    1016.0,
+    451.7
+   ],
+   "cue_travel_deg": -163.8,
+   "cue_travel_points": 10,
+   "first_contact_mm": [
+    348.5,
+    232.7
+   ],
+   "object_deg": -143.0,
+   "note": "object direction from the ball detector's detections (8, spread 2.6 deg)",
+   "contact_s": 18.172
+  }
+ ],
+ "no_shot": [
+  {
+   "clip": "shot1.mp4",
+   "time_s": 19.1,
+   "note": "the player lifts the cue across the balls; nothing is struck"
+  }
+ ]
+}
