@@ -39,6 +39,13 @@ test("refuses a wrong token, then connects with the right one", async ({ page })
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByTestId("connection")).toHaveText("live");
   await expect(page.getByTestId("play")).toBeVisible();
+  // Status links to Connect, to switch to another token.
+  await page.goto("/#/status");
+  await page.getByTestId("change-token").click();
+  await expect(page).toHaveURL(/#\/connect$/);
+  await page.getByLabel("Access token").fill(TOKEN);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByTestId("play")).toBeVisible();
 });
 
 test("Play draws the live state over the video and aims by a click", async ({ page }) => {

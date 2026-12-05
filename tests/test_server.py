@@ -622,8 +622,13 @@ def test_the_built_app_is_served_without_the_token_but_the_api_is_not(
             assert client.get("/assets/app.js").text == "console.log('app')"
             assert client.get("/assets/missing.js").status_code == 401
             assert client.get("/../calibration.json").status_code in (401, 404)
-            assert client.get("/api/status").status_code == 401
+            schema = client.get("/openapi.json", headers=AUTH).json()
+            for path, item in schema["paths"].items():
+                for method in item:
+                    concrete = path.replace("{job_id}", "x")
+                    assert client.request(method, concrete).status_code == 401, (method, path)
             assert client.get("/openapi.json").status_code == 401
+            assert client.get("/docs").status_code == 401
             assert client.get("/stream/raw.mjpg?frames=1").status_code == 401
             with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/state"):
                 pass

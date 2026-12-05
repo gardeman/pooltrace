@@ -25,7 +25,7 @@ async function connect(token: string): Promise<void> {
   const next = new AppState(token, location);
   next.start();
   app = next;
-  if (!location.hash) router.go("play");
+  if (!location.hash || router.route.section === "connect") router.go("play");
 }
 
 async function startUp(): Promise<void> {
@@ -65,7 +65,7 @@ let running = $derived(
 );
 </script>
 
-{#if !app}
+{#if !app || router.route.section === "connect"}
   <Connect initialError={connectError} onconnect={connect} />
 {:else}
   <div class="shell">

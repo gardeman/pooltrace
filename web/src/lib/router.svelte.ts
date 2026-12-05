@@ -1,6 +1,7 @@
-// Hash routes (ADR-0013): #/play, #/setup/table, #/review/clips, #/jobs/ID, #/status.
+// Hash routes (ADR-0013): #/play, #/setup/table, #/review/clips, #/jobs/ID, #/status,
+// and #/connect to enter another token.
 
-export const SECTIONS = ["play", "setup", "review", "jobs", "status"] as const;
+export const SECTIONS = ["play", "setup", "review", "jobs", "status", "connect"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 export interface Route {

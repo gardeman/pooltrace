@@ -33,6 +33,7 @@ const ms = (value: number | null | undefined) => (value == null ? "—" : `${val
   {:else}
     <p class="muted">Loading…</p>
   {/if}
+  <p><a href="#/connect" data-testid="change-token">Connect with another token</a></p>
   <h2>Documentation</h2>
   <ul>
     <li><a href={docs} target="_blank" rel="noreferrer">pooltrace documentation</a></li>

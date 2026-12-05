@@ -6,6 +6,7 @@ describe("router", () => {
     expect(parseHash("#/setup/table")).toEqual({ section: "setup", sub: "table" });
     expect(parseHash("#/jobs/abc123")).toEqual({ section: "jobs", sub: "abc123" });
     expect(parseHash("#/status")).toEqual({ section: "status", sub: null });
+    expect(parseHash("#/connect")).toEqual({ section: "connect", sub: null });
   });
 
   it("falls back to Play", () => {
