@@ -1,4 +1,4 @@
-"""Shot prediction with the pooltool physics engine (ADR-0009).
+"""Shot prediction with the pooltool physics engine (ADR-0009), on a table profile (ADR-0010).
 
 pooltool simulates the shot (sliding, rolling, spin, throw, cushions and pockets) until
 every ball has stopped; this module turns the result into the same ``ShotPrediction``
@@ -20,20 +20,19 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pooltool as pt
+import pooltool.constants as pt_constants
 from pooltool.objects.table.specs import PocketTableSpecs
 
 from pooltrace.physics import BallPath, Event, EventKind, ShotPrediction, predict_shot
+from pooltrace.table import BALL_RADIUS_MM
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from pooltrace.profile import TableProfile
     from pooltrace.table import TableSize
     from pooltrace.types import FloatArray
 
-ROLLING_RESISTANCE = 0.0087
-"""Measured on the clips: the deceleration of balls rolling freely to a stop (ADR-0009)."""
-CUSHION_RESTITUTION = 0.65
-"""Fitted to the cushion bounces measured on the clips (ADR-0009)."""
 STRIKE_SPEED_RATIO = 1.538
 """pooltool's cue-ball speed just after a centre-ball strike, per unit of cue speed."""
 PATH_STEP_S = 0.05
@@ -50,6 +49,7 @@ MAX_TIP_OFFSET = 0.5
 # Pocket names in pooltool, in pooltrace's pocket order (see physics.pocket_positions):
 # pooltool's l/r is pooltrace's y = 0 / y = W, and b/c/t is x = 0 / L/2 / L.
 _POCKETS = {"lb": 0, "lc": 1, "lt": 2, "rt": 3, "rc": 4, "rb": 5}
+ROLLING_STATE = pt_constants.rolling
 _CUSHION_EVENTS = {"ball_linear_cushion", "ball_circular_cushion"}
 
 
@@ -88,18 +88,40 @@ def pooltool_angle(direction: FloatArray) -> float:
     return math.degrees(math.atan2(float(direction[0]), float(direction[1]))) % 360.0
 
 
+def table_specs(profile: TableProfile) -> PocketTableSpecs:
+    """pooltool's description of the profile's table (metres and degrees)."""
+    mm = 1000.0
+    return PocketTableSpecs(
+        l=profile.length_mm / mm,
+        w=profile.width_mm / mm,
+        cushion_width=profile.cushion_width_mm / mm,
+        cushion_height=profile.cushion_height_mm / mm,
+        corner_pocket_width=profile.corner_width_mm / mm,
+        corner_pocket_angle=profile.corner_angle_deg,
+        corner_pocket_depth=profile.corner_depth_mm / mm,
+        corner_pocket_radius=profile.corner_radius_mm / mm,
+        corner_jaw_radius=profile.corner_jaw_radius_mm / mm,
+        side_pocket_width=profile.side_width_mm / mm,
+        side_pocket_angle=profile.side_angle_deg,
+        side_pocket_depth=profile.side_depth_mm / mm,
+        side_pocket_radius=profile.side_radius_mm / mm,
+        side_jaw_radius=profile.side_jaw_radius_mm / mm,
+    )
+
+
 @dataclass
 class Simulator:
-    """Simulates shots on one table with pooltool, with the measured table parameters."""
+    """Simulates shots with pooltool on the table a profile describes (ADR-0010)."""
 
-    table: TableSize
-    rolling_resistance: float = ROLLING_RESISTANCE
-    cushion_restitution: float = CUSHION_RESTITUTION
+    profile: TableProfile
     _table: Any = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        specs = PocketTableSpecs(l=self.table.length_mm / 1000.0, w=self.table.width_mm / 1000.0)
-        self._table = pt.Table.from_table_specs(specs)
+        self._table = pt.Table.from_table_specs(table_specs(self.profile))
+
+    @property
+    def table(self) -> TableSize:
+        return self.profile.table_size
 
     def predict(
         self,
@@ -143,8 +165,8 @@ class Simulator:
         return pt.Ball.create(
             ball_id,
             xy=to_pooltool(position),
-            u_r=self.rolling_resistance,
-            e_c=self.cushion_restitution,
+            u_r=self.profile.rolling_resistance,
+            e_c=self.profile.cushion_restitution,
         )
 
     def warm_up(self) -> float:
@@ -164,6 +186,34 @@ class Simulator:
             self.predict(cue, target - cue, balls, settings)
         self.predict(cue, np.array([0.3, 1.0]), {}, ShotSettings(speed_mm_s=4000.0))
         return time.perf_counter() - start
+
+
+BOUNCE_START_MM = 190.0
+"""A replayed bounce starts this far from the cushion it runs into."""
+
+
+def cushion_bounce(
+    profile: TableProfile, restitution: float, normal_in_mm_s: float, tangential_in_mm_s: float
+) -> float | None:
+    """The speed off the cushion (mm/s) of a ball rolling into one with the given speeds
+    across and along it, on the profile's table with this restitution (ADR-0010)."""
+    table = pt.Table.from_table_specs(table_specs(profile))
+    radius = BALL_RADIUS_MM / 1000.0
+    # Rolling towards pooltool's x = w cushion (pooltrace's y = W), a quarter of the way
+    # along it: halfway between a corner and the side pocket, clear of both.
+    start = np.array([(profile.width_mm - BOUNCE_START_MM) / 1000.0, profile.length_mm / 4000.0])
+    velocity = np.array([normal_in_mm_s, tangential_in_mm_s, 0.0]) / 1000.0
+    spin = np.array([-velocity[1], velocity[0], 0.0]) / radius  # rolling without slipping
+    ball = pt.Ball.create("cue", xy=tuple(start), u_r=profile.rolling_resistance, e_c=restitution)
+    ball.state.rvw = np.array([[start[0], start[1], radius], velocity, spin])
+    ball.state.s = ROLLING_STATE
+    system = pt.System(table=table, balls={"cue": ball}, cue=pt.Cue(cue_ball_id="cue"))
+    pt.simulate(system, inplace=True)
+    for event in system.events:
+        final = event.agents[0].final
+        if event.event_type.value == "ball_linear_cushion" and isinstance(final, pt.Ball):
+            return float(-final.state.rvw[1][0] * 1000.0)
+    return None
 
 
 def _ball_path(sampled: Any, events: Any, ball_id: str) -> FloatArray:

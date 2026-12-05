@@ -22,6 +22,7 @@ from pooltrace.overlay import (
     top_down_projection,
 )
 from pooltrace.physics import EventKind, predict_shot
+from pooltrace.profile import default_profile
 from pooltrace.simulation import ShotSettings, Simulator
 from pooltrace.table import BALL_RADIUS_MM, STANDARD_SIZES
 from tests.synthetic import angled_camera, hd_intrinsics, render_table
@@ -147,7 +148,7 @@ def test_the_shot_overlay_adds_the_aim_point_and_summary_to_both_views(
 def test_a_physical_prediction_rings_where_each_ball_stops(
     scene: tuple[Image, calib.Calibration],
 ) -> None:
-    simulator = Simulator(SIZE)
+    simulator = Simulator(default_profile())
     prediction = simulator.predict(
         np.array([500.0, 495.0]), np.array([1.0, 0.0]), {1: np.array([1000.0, 495.0])},
         ShotSettings(1200.0),
