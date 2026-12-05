@@ -263,3 +263,90 @@ def _with_confidence(
     return replace(
         prediction, events=tuple(replace(e, confidence=confidence) for e in prediction.events)
     )
+
+
+SPEED_STEP_MM_S = 250.0
+TIP_STEP = 0.1
+REUSE_ANGLE_DEG = 0.05
+"""A prediction is reused while the aim turns by less than this ..."""
+REUSE_MM = 2.0
+"""... and every ball stays within this of where it was (ADR-0009)."""
+SETTINGS_HELP = "[ ] speed; w x follow/draw; a d side; r centre"
+
+
+@dataclass(frozen=True)
+class _Inputs:
+    cue_mm: FloatArray
+    angle_deg: float
+    balls: dict[int, FloatArray]
+    cue_id: int
+    settings: ShotSettings
+
+    def close_to(self, other: _Inputs) -> bool:
+        if (self.cue_id, self.settings, set(self.balls)) != (
+            other.cue_id, other.settings, set(other.balls)
+        ):  # fmt: skip
+            return False
+        turn = abs((self.angle_deg - other.angle_deg + 180.0) % 360.0 - 180.0)
+        moved = [float(np.hypot(*(self.cue_mm - other.cue_mm)))] + [
+            float(np.hypot(*(position - other.balls[ball])))
+            for ball, position in self.balls.items()
+        ]
+        return turn <= REUSE_ANGLE_DEG and max(moved) <= REUSE_MM
+
+
+class PhysicalPredictor:
+    """Live shot prediction with pooltool: the user's shot settings, and re-simulation only
+    when the aim, the settings or a ball's position change (ADR-0009)."""
+
+    def __init__(self, simulator: Simulator, settings: ShotSettings | None = None) -> None:
+        self.simulator = simulator
+        self.settings = settings or ShotSettings()
+        self._last: tuple[_Inputs, ShotPrediction] | None = None
+        self.simulations = 0
+
+    def __call__(
+        self,
+        cue_mm: FloatArray,
+        direction: FloatArray,
+        balls: Mapping[int, FloatArray],
+        cue_id: int,
+    ) -> ShotPrediction:
+        inputs = _Inputs(
+            np.asarray(cue_mm, dtype=np.float64),
+            math.degrees(math.atan2(float(direction[1]), float(direction[0]))),
+            {ball: np.asarray(position, dtype=np.float64) for ball, position in balls.items()},
+            cue_id,
+            self.settings,
+        )
+        if self._last is not None and inputs.close_to(self._last[0]):
+            return self._last[1]
+        prediction = self.simulator.predict(cue_mm, direction, balls, self.settings, cue_id=cue_id)
+        self.simulations += 1
+        self._last = (inputs, prediction)
+        return prediction
+
+    def describe(self) -> str:
+        return self.settings.describe()
+
+    def handle_key(self, key: int) -> bool:
+        """Apply a shot-settings key; return whether the key was one of them."""
+        s = self.settings
+        changes = {
+            ord("["): replace(s, speed_mm_s=s.speed_mm_s - SPEED_STEP_MM_S),
+            ord("]"): replace(s, speed_mm_s=s.speed_mm_s + SPEED_STEP_MM_S),
+            ord("w"): replace(s, follow=s.follow + TIP_STEP),
+            ord("x"): replace(s, follow=s.follow - TIP_STEP),
+            ord("d"): replace(s, side=s.side + TIP_STEP),
+            ord("a"): replace(s, side=s.side - TIP_STEP),
+            ord("r"): replace(s, follow=0.0, side=0.0),
+        }
+        if key not in changes:
+            return False
+        new = changes[key]
+        self.settings = ShotSettings(
+            speed_mm_s=min(max(new.speed_mm_s, MIN_SPEED_MM_S), MAX_SPEED_MM_S),
+            follow=round(min(max(new.follow, -MAX_TIP_OFFSET), MAX_TIP_OFFSET), 2),
+            side=round(min(max(new.side, -MAX_TIP_OFFSET), MAX_TIP_OFFSET), 2),
+        )
+        return True

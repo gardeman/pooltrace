@@ -5,8 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from pooltrace.aim import ManualAim
 from pooltrace.physics import EventKind, ShotPrediction, predict_shot
+from pooltrace.shot import Phase, ShotView, shot_overlay
 from pooltrace.simulation import (
+    PhysicalPredictor,
     ShotSettings,
     Simulator,
     from_pooltool,
@@ -14,6 +17,7 @@ from pooltrace.simulation import (
     to_pooltool,
 )
 from pooltrace.table import BALL_DIAMETER_MM, size_by_name
+from pooltrace.tracking import TrackedBall
 
 TABLE = size_by_name("7ft")
 L, W = TABLE.length_mm, TABLE.width_mm
@@ -144,3 +148,52 @@ def test_every_event_carries_the_first_contacts_aim_confidence(simulator: Simula
 def test_settings_describe_themselves() -> None:
     assert ShotSettings().describe() == "1.50 m/s, centre"
     assert ShotSettings(2500.0, follow=-0.3, side=0.2).describe() == "2.50 m/s, draw 0.3, right 0.2"
+
+
+def test_keys_change_the_shot_settings_within_their_limits(simulator: Simulator) -> None:
+    predictor = PhysicalPredictor(simulator)
+
+    assert predictor.handle_key(ord("]"))
+    assert predictor.handle_key(ord("w"))
+    assert predictor.handle_key(ord("w"))
+    assert predictor.handle_key(ord("a"))
+    assert predictor.settings == ShotSettings(1750.0, follow=0.2, side=-0.1)
+    assert not predictor.handle_key(ord("q"))
+    for _ in range(40):
+        predictor.handle_key(ord("x"))
+        predictor.handle_key(ord("["))
+    assert predictor.settings.follow == -0.5
+    assert predictor.settings.speed_mm_s == 500.0
+    assert predictor.handle_key(ord("r"))
+    assert (predictor.settings.follow, predictor.settings.side) == (0.0, 0.0)
+
+
+def test_a_held_aim_is_not_simulated_again_but_a_change_is(simulator: Simulator) -> None:
+    predictor = PhysicalPredictor(simulator)
+    cue, ball = np.array([700.0, 495.0]), np.array([900.0, 495.0])
+    aim = ball - cue
+
+    first = predictor(cue, aim, {1: ball}, CUE)
+    jittered = predictor(cue + 0.3, aim + np.array([0.0, 0.05]), {1: ball + 0.4}, CUE)
+    predictor.handle_key(ord("x"))
+    drawn = predictor(cue, aim, {1: ball}, CUE)
+
+    assert jittered is first
+    assert predictor.simulations == 2
+    assert stop_of(drawn, CUE)[0] < stop_of(first, CUE)[0]
+
+
+def test_the_summary_line_names_the_shot_settings(simulator: Simulator) -> None:
+    predictor = PhysicalPredictor(simulator, ShotSettings(2000.0, follow=0.3))
+    snapshot = [
+        TrackedBall(1, np.array([700.0, 495.0]), np.zeros(2), is_cue=True, visible=True),
+        TrackedBall(2, np.array([1000.0, 495.0]), np.zeros(2), is_cue=False, visible=True),
+    ]
+    mouse = ManualAim()
+    mouse.press(np.array([1500.0, 495.0]))
+
+    overlay = shot_overlay(ShotView(Phase.IDLE, snapshot, None), mouse, TABLE, predictor)
+
+    assert overlay.text == "mouse aim: hits 2 (100%) [2.00 m/s, follow 0.3]"
+    assert overlay.prediction is not None
+    assert any(e.kind is EventKind.STOP for e in overlay.prediction.events)

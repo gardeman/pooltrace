@@ -36,7 +36,8 @@ from pooltrace.live import (
 from pooltrace.manual import CornerPicker
 from pooltrace.outline import detect_playfield
 from pooltrace.pose import homography, orient_corners, table_point_at_height
-from pooltrace.shot import ShotFollower, shot_overlay
+from pooltrace.shot import GeometricPredictor, Predictor, ShotFollower, shot_overlay
+from pooltrace.simulation import PhysicalPredictor, Simulator
 from pooltrace.table import (
     PLAYFIELD_ASPECT,
     STANDARD_SIZES,
@@ -248,7 +249,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             followers = (
                 None
                 if args.no_balls
-                else (BallFollower(calibration), ShotFollower(calibration, args.cue_elevation))
+                else (
+                    BallFollower(calibration),
+                    ShotFollower(calibration, args.cue_elevation),
+                    _predictor(calibration.table, args.model),
+                )
             )
             _run_live(camera, calibration, recorder, followers, timed=live)
         finally:
@@ -263,7 +268,7 @@ def _run_live(
     camera: Camera,
     calibration: calib.Calibration,
     recorder: Recorder | None,
-    followers: tuple[BallFollower, ShotFollower] | None,
+    followers: tuple[BallFollower, ShotFollower, Predictor] | None,
     *,
     timed: bool,
 ) -> None:
@@ -294,18 +299,42 @@ def _run_live(
             view = followers[1].update(frame, state, timestamp)
         views = render_live_views(frame, calibration, warning, state=state)
         if view is not None:
-            overlay = shot_overlay(view, aim, calibration.table)
+            assert followers is not None  # noqa: S101 - a view needs followers
+            overlay = shot_overlay(view, aim, calibration.table, followers[2])
             views = add_shot_overlay(views, calibration, overlay)
         cv2.imshow(title, views[0])
         cv2.imshow(TOP_DOWN_WINDOW, views[1])
         key = _key(RECORD_WAIT_MS if recorder else WAIT_MS)
         cue = cue_ball(view.balls) if view is not None else None
-        if aim.handle_key(key, cue.position_mm if cue is not None else None):
+        predictor = followers[2] if followers is not None else None
+        if _on_key(key, aim, cue.position_mm if cue is not None else None, predictor):
             continue
         if key == ord("s") and recorder is not None:
             log.info("saved still %s", recorder.save_still(frame))
         elif key in (ord("q"), KEY_ESCAPE):
             break
+
+
+def _on_key(
+    key: int, aim: ManualAim, cue_mm: FloatArray | None, predictor: Predictor | None
+) -> bool:
+    """Apply an aim or shot-settings key; return whether the key was one of them."""
+    if aim.handle_key(key, cue_mm):
+        return True
+    if isinstance(predictor, PhysicalPredictor) and predictor.handle_key(key):
+        log.info("shot settings: %s", predictor.describe())
+        return True
+    return False
+
+
+def _predictor(table: TableSize, model: str) -> Predictor:
+    """The shot model: pooltool (ADR-0009), warmed up, or the geometric one (ADR-0006)."""
+    if model == "geometric":
+        return GeometricPredictor(table)
+    log.info("warming up the physics (about 20 s the first time after installing)")
+    simulator = Simulator(table)
+    log.info("physics ready in %.1f s", simulator.warm_up())
+    return PhysicalPredictor(simulator)
 
 
 def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibration) -> None:
@@ -329,6 +358,7 @@ def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibrati
 def cmd_replay(args: argparse.Namespace) -> int:
     labels = replay_mod.load_labels(Path(args.labels))
     scores = []
+    predictor: Predictor | None = None
     for clip in args.clips:
         with Camera(clip) as camera:
             first = camera.read()
@@ -338,8 +368,14 @@ def cmd_replay(args: argparse.Namespace) -> int:
                 fov = args.fov if args.fov is not None else labels.assumed_fov_deg
                 calibration = replay_mod.assumed_calibration(first, fov, labels.table)
             frames = itertools.chain([first], camera.frames())
+            if predictor is None:
+                predictor = _predictor(calibration.table, args.model)
             records = replay_mod.replay(
-                frames, calibration, camera.fps, elevation_deg=args.cue_elevation
+                frames,
+                calibration,
+                camera.fps,
+                elevation_deg=args.cue_elevation,
+                predictor=predictor,
             )
         scores.append(replay_mod.score_clip(Path(clip).name, records, labels))
         log.info("replayed %s (%d frames)", clip, len(records))
@@ -399,6 +435,15 @@ def cmd_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_model_argument(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--model",
+        choices=("physical", "geometric"),
+        default="physical",
+        help="shot model: pooltool physics (default) or the geometric v1 model",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pooltrace", description=__doc__)
     parser.add_argument("--camera", type=int, default=0, help="webcam index (default 0)")
@@ -430,6 +475,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DEG",
         help=f"assumed cue elevation above horizontal (default {DEFAULT_ELEVATION_DEG:g})",
     )
+    _add_model_argument(run)
     run.set_defaults(handler=cmd_run)
 
     replay_cmd = commands.add_parser(
@@ -446,6 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
     replay_cmd.add_argument(
         "--cue-elevation", type=float, default=DEFAULT_ELEVATION_DEG, metavar="DEG"
     )
+    _add_model_argument(replay_cmd)
     replay_cmd.set_defaults(handler=cmd_replay)
 
     record = commands.add_parser("record", help="record a raw clip and stills from the webcam")

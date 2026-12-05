@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pooltrace.calibration import Calibration
+    from pooltrace.shot import Predictor
     from pooltrace.types import FloatArray, Image
 
 SHOT_MATCH_S = 0.5
@@ -133,7 +134,12 @@ def assumed_calibration(frame: Image, fov_deg: float, table: str) -> Calibration
 
 
 def replay(
-    frames: Iterable[Image], calibration: Calibration, fps: float, *, elevation_deg: float
+    frames: Iterable[Image],
+    calibration: Calibration,
+    fps: float,
+    *,
+    elevation_deg: float,
+    predictor: Predictor | None = None,
 ) -> list[FrameRecord]:
     """Run the live pipeline over the frames; return a record per frame."""
     balls = BallFollower(calibration)
@@ -146,7 +152,7 @@ def replay(
         start = time.perf_counter()
         state = balls.update(frame, timestamp)
         view = shots.update(frame, state, timestamp)
-        overlay = shot_overlay(view, manual, calibration.table)
+        overlay = shot_overlay(view, manual, calibration.table, predictor)
         add_shot_overlay(render_live_views(frame, calibration, state=state), calibration, overlay)
         seconds = time.perf_counter() - start
         snapshot_cue = next((ball for ball in view.balls if ball.is_cue), None)
