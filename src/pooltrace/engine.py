@@ -212,6 +212,8 @@ class Engine:
         self.state = "starting"
         self.error = ""
         self._initial_calibration = calibration_file
+        self._camera_type = Camera
+        """The frame source class, fixed when the engine is made (tests give some a fake)."""
         self._camera: Camera | None = None
         self._pipeline: _Pipeline | None = None
         self._commands: queue.Queue[tuple[Callable[[], Any], Future[Any]]] = queue.Queue()
@@ -497,9 +499,9 @@ class Engine:
     def _open_source(self) -> None:
         size = self.calibration.intrinsics.image_size if self.calibration is not None else None
         if self.source.video is not None:
-            camera = Camera(str(data_path(self.data_dir, self.source.video)))
+            camera = self._camera_type(str(data_path(self.data_dir, self.source.video)))
         elif self.source.camera is not None:
-            camera = Camera(self.source.camera, *(size or (None, None)))
+            camera = self._camera_type(self.source.camera, *(size or (None, None)))
         else:
             return
         self._camera, self.fps, self.state, self.error = camera, camera.fps, "running", ""
