@@ -3,6 +3,9 @@ number: 4
 title: M0 capture and calibration design
 status: accepted
 date: 2026-12-04
+links:
+- target: 11
+  kind: amendedby
 ---
 
 # M0 capture and calibration design
