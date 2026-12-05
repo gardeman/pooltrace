@@ -318,7 +318,7 @@ class BallFollower:
         """Process the frame captured at ``timestamp`` seconds."""
         view = self.detector.ball_plane_view(frame)
         streaks = self.streaks.streaks(view)
-        detections = merge_blurred(self.detector.detect_view(view, frame.shape), streaks)
+        detections = merge_blurred(self.detector.follow_view(view, frame.shape), streaks)
         balls = self.tracker.update(
             detections, timestamp, [streak.centre_mm for streak in streaks if streak.blurred]
         )

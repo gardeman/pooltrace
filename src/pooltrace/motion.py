@@ -94,7 +94,9 @@ class StreakFinder:
             area_mm2 = stats[index, cv2.CC_STAT_AREA] / self.px_per_mm**2
             if area_mm2 < MIN_AREA:
                 continue
-            points = np.argwhere(labels == index)[:, ::-1].astype(np.float32)
+            x, y, w, h = (int(v) for v in stats[index, :4])
+            box = labels[y : y + h, x : x + w] == index
+            points = (np.argwhere(box)[:, ::-1] + np.array([x, y])).astype(np.float32)
             (_, _), (side_a, side_b), angle = cv2.minAreaRect(points)
             width, length = sorted((side_a / self.px_per_mm, side_b / self.px_per_mm))
             if not (MIN_WIDTH <= width <= MAX_WIDTH and length <= MAX_LENGTH):

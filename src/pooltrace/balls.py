@@ -112,6 +112,21 @@ CUE_MIN_WHITE = 0.85
 """Share of the inner ellipse that must be white for the whitest ball to be the cue
 ball; striped balls seen from above stay well below it."""
 
+FULL_EVERY_FRAMES = 30
+"""Incremental detection runs a full detection at least this often (about once a second),
+which also refreshes the cached cloth estimate (ADR-0008)."""
+FULL_CHANGE_SHARE = 0.25
+"""A full detection also runs when more than this share of the table changed."""
+CHANGE_SCALE = 0.25
+"""Scale of the grey view compared between frames."""
+CHANGE_TILE_PX = 8
+"""Tile size in the scaled view: 64 mm at the default resolution."""
+CHANGE_GREY = 12
+"""Grey-level difference between frames that marks a tile as changed."""
+CHANGE_MARGIN_PX = 40
+"""Masks are computed this far around changed tiles, so fits near their edge see their
+whole outline and ring."""
+
 _FOREGROUND = 1.0
 _CLOTH = -1.0
 _KNOWN = 0.0
@@ -158,6 +173,43 @@ class _Labels:
     ring: NDArray[np.float32]
     """Scores for the ring away from the camera: ``generous`` on the bed, ``strict``
     past it, where the cushion face (cloth in shade) shows."""
+    known: NDArray[np.uint8] | None = None
+    """Pixels covered by known balls, which score as unknown in every layer. Kept as a
+    mask and applied per window, so marking balls known never copies the score layers."""
+
+    def window(
+        self, rows: slice, columns: slice
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
+        """The generous, strict and ring scores in a window, with known balls applied."""
+        layers = (
+            self.generous[rows, columns],
+            self.strict[rows, columns],
+            self.ring[rows, columns],
+        )
+        if self.known is None:
+            return layers
+        hidden = self.known[rows, columns] > 0
+        generous, strict, ring = (np.where(hidden, _KNOWN, layer) for layer in layers)
+        return (
+            np.asarray(generous, dtype=np.float32),
+            np.asarray(strict, dtype=np.float32),
+            np.asarray(ring, dtype=np.float32),
+        )
+
+
+_Fit = tuple["FloatArray", float, float]
+"""A ball's centre (view pixels), fill and ring scores."""
+
+
+@dataclass
+class _Memory:
+    """What incremental detection keeps between frames."""
+
+    cloth: Image
+    grey: NDArray[np.int16]
+    found: list[_Fit]
+    frames: int = 0
+    """Frames since the last full detection."""
 
 
 class BallDetector:
@@ -175,6 +227,8 @@ class BallDetector:
         self._height_mm = abs(float(centre[2])) - BALL_RADIUS_MM
         self._outlines: dict[tuple[int, int], _Outline] = {}
         self._off_bed = self._off_bed_mask()
+        self._in_frame: dict[tuple[int, ...], NDArray[np.bool_]] = {}
+        self._memory: _Memory | None = None
 
     def _off_bed_mask(self) -> NDArray[np.bool_]:
         """View pixels whose ray meets the cloth plane outside the playfield."""
@@ -238,25 +292,128 @@ class BallDetector:
 
     def detect_view(self, view: Image, frame_shape: tuple[int, ...]) -> list[Ball]:
         """All balls in a ball-plane view of a frame of the given shape."""
-        valid = cv2.warpPerspective(
-            np.full(frame_shape[:2], 255, dtype=np.uint8), self.frame_to_view, self.view_size
-        )
-        # Parts of the table the camera does not see are unknown, not cloth.
-        in_frame = cv2.erode(np.asarray(valid, dtype=np.uint8), np.ones((3, 3), np.uint8)) > 0
-        generous, strict = foreground_masks(view, in_frame, in_frame & ~self._off_bed)
-        generous_scores = _scores(generous, ~in_frame | self._off_bed)
-        strict_scores = _scores(strict, ~in_frame)
+        found, _ = self._detect_full(view, frame_shape)
+        return self._classify(view, found)
+
+    def follow_view(self, view: Image, frame_shape: tuple[int, ...]) -> list[Ball]:
+        """All balls in successive views, re-detecting only where the view changed.
+
+        Balls outside the changed tiles keep their previous fits and count as known;
+        masks are computed only around the changed tiles, with the cached cloth
+        estimate. A full detection runs on the first view, every ``FULL_EVERY_FRAMES``
+        views, and when more than ``FULL_CHANGE_SHARE`` of the table changed (ADR-0008).
+        """
+        grey = _small_grey(view)
+        memory = self._memory
+        changed = None if memory is None else _changed_tiles(grey, memory.grey)
+        if (
+            memory is None
+            or changed is None
+            or memory.frames >= FULL_EVERY_FRAMES
+            or float(changed.mean()) > FULL_CHANGE_SHARE
+        ):
+            found, cloth = self._detect_full(view, frame_shape)
+            self._memory = _Memory(cloth, grey, found)
+            return self._classify(view, found)
+        memory.grey = grey
+        memory.frames += 1
+        if changed.any():
+            memory.found = self._detect_changed(view, frame_shape, changed, memory)
+        return self._classify(view, memory.found)
+
+    def _in_frame_mask(self, frame_shape: tuple[int, ...]) -> NDArray[np.bool_]:
+        """View pixels the camera sees (others are unknown, not cloth)."""
+        key = tuple(frame_shape[:2])
+        cached = self._in_frame.get(key)
+        if cached is None:
+            valid = cv2.warpPerspective(
+                np.full(key, 255, dtype=np.uint8), self.frame_to_view, self.view_size
+            )
+            eroded = cv2.erode(np.asarray(valid, dtype=np.uint8), np.ones((3, 3), np.uint8))
+            cached = self._in_frame[key] = np.asarray(eroded > 0, dtype=bool)
+        return cached
+
+    def _labels(
+        self,
+        generous: NDArray[np.bool_],
+        strict: NDArray[np.bool_],
+        unknown: NDArray[np.bool_],
+    ) -> _Labels:
+        generous_scores = _scores(generous, unknown | self._off_bed)
+        strict_scores = _scores(strict, unknown)
         off_bed = np.pad(self._off_bed, PAD_PX, constant_values=False)
-        labels = _Labels(
+        return _Labels(
             generous=generous_scores,
             strict=strict_scores,
             ring=np.where(off_bed, strict_scores, generous_scores),
         )
-        found = self._accept(labels, self._candidates(generous & ~self._off_bed))
+
+    def _detect_full(self, view: Image, frame_shape: tuple[int, ...]) -> tuple[list[_Fit], Image]:
+        in_frame = self._in_frame_mask(frame_shape)
+        bed = in_frame & ~self._off_bed
+        cloth = _cloth_estimate(view, bed)
+        generous, strict = foreground_masks(view, in_frame, bed, cloth=cloth)
+        labels = self._labels(generous, strict, ~in_frame)
+        found = self._detect_in(labels, generous & ~self._off_bed, strict & bed, [])
+        return found, cloth
+
+    def _detect_changed(
+        self,
+        view: Image,
+        frame_shape: tuple[int, ...],
+        changed: NDArray[np.bool_],
+        memory: _Memory,
+    ) -> list[_Fit]:
+        """Re-detect the balls in the changed tiles; keep the others."""
+        in_frame = self._in_frame_mask(frame_shape)
+        bed = in_frame & ~self._off_bed
+        region = self._region(changed)
+        kept = [fit for fit in memory.found if not region[_pixel(fit[0], region.shape)]]
+        generous = np.zeros(region.shape, dtype=bool)
+        strict = np.zeros(region.shape, dtype=bool)
+        computed = np.zeros(region.shape, dtype=bool)
+        count, components, stats, _ = cv2.connectedComponentsWithStats(region.astype(np.uint8))
+        height, width = region.shape
+        for index in range(1, count):
+            x, y, w, h = (int(v) for v in stats[index, :4])
+            window = (
+                slice(max(y - CHANGE_MARGIN_PX, 0), min(y + h + CHANGE_MARGIN_PX, height)),
+                slice(max(x - CHANGE_MARGIN_PX, 0), min(x + w + CHANGE_MARGIN_PX, width)),
+            )
+            generous[window], strict[window] = foreground_masks(
+                view[window], in_frame[window], bed[window], cloth=memory.cloth[window]
+            )
+            computed[window] = True
+        del components
+        labels = self._labels(generous, strict, ~in_frame | ~computed)
+        new = self._detect_in(labels, generous & region & ~self._off_bed, strict & bed, kept)
+        return kept + new
+
+    def _region(self, changed: NDArray[np.bool_]) -> NDArray[np.bool_]:
+        """Changed tiles, grown by one tile, as a mask over the view."""
+        grown = cv2.dilate(changed.astype(np.uint8), np.ones((3, 3), np.uint8))
+        tile = round(CHANGE_TILE_PX / CHANGE_SCALE)
+        full = np.kron(grown, np.ones((tile, tile), dtype=np.uint8)).astype(bool)
+        width, height = self.view_size
+        region = np.zeros((height, width), dtype=bool)
+        rows, columns = min(height, full.shape[0]), min(width, full.shape[1])
+        region[:rows, :columns] = full[:rows, :columns]
+        return region
+
+    def _detect_in(
+        self,
+        labels: _Labels,
+        candidates: NDArray[np.bool_],
+        strict: NDArray[np.bool_],
+        known: list[_Fit],
+    ) -> list[_Fit]:
+        """Balls among the candidate pixels, with the ``known`` balls held fixed."""
+        base = self._with_known(labels, known) if known else labels
+        found = self._accept(base, self._candidates(candidates))
         for _ in range(REFINE_ROUNDS):
-            found = self._refit(labels, found)
-        found = self._validate(labels, found)
-        return self._classify(view, self._explained(strict & in_frame & ~self._off_bed, found))
+            found = self._refit(base, found)
+        found = self._validate(base, found)
+        return self._explained(strict, found, known)
 
     def _refit(
         self, labels: _Labels, found: list[tuple[FloatArray, float, float]]
@@ -268,7 +425,10 @@ class BallDetector:
         ]
 
     def _explained(
-        self, strict: NDArray[np.bool_], found: list[tuple[FloatArray, float, float]]
+        self,
+        strict: NDArray[np.bool_],
+        found: list[tuple[FloatArray, float, float]],
+        known: list[_Fit] | None = None,
     ) -> list[tuple[FloatArray, float, float]]:
         """Drop balls in blobs that also hold something else (a hand, an arm, the cue).
 
@@ -280,7 +440,7 @@ class BallDetector:
         _, blobs = cv2.connectedComponents(strict.astype(np.uint8), connectivity=8)
         covered = np.zeros(strict.shape, dtype=np.uint8)
         ball_area = 0.0
-        for centre, _, _ in found:
+        for centre, _, _ in [*found, *(known or [])]:
             outline = self.outline(centre / self.px_per_mm)
             major, minor = outline.semi_axes_px
             ball_area = max(ball_area, math.pi * major * minor)
@@ -335,16 +495,24 @@ class BallDetector:
         return found
 
     def _candidates(self, mask: NDArray[np.bool_]) -> list[FloatArray]:
-        distance = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+        """Peaks of the mask's distance transform, deepest first, merged when close."""
+        left, top, width, height = cv2.boundingRect(mask.astype(np.uint8))
+        if width == 0 or height == 0:
+            return []
+        border = 3  # the distance transform and the peak test look this far
+        rows = slice(max(top - border, 0), top + height + border)
+        columns = slice(max(left - border, 0), left + width + border)
+        distance = cv2.distanceTransform(mask[rows, columns].astype(np.uint8), cv2.DIST_L2, 5)
         peaks = (distance >= CANDIDATE_DEPTH * BALL_RADIUS_MM * self.px_per_mm) & (
             distance == cv2.dilate(distance, np.ones((5, 5), dtype=np.uint8))
         )
         points = np.argwhere(peaks)
         order = np.argsort(-distance[peaks])
         merge = CANDIDATE_MERGE * BALL_RADIUS_MM * self.px_per_mm
+        offset = np.array([columns.start, rows.start], dtype=np.float64)
         kept: list[FloatArray] = []
         for row, column in points[order]:
-            point = np.array([column, row], dtype=np.float64)
+            point = np.array([column, row], dtype=np.float64) + offset
             if all(float(np.hypot(*(point - other))) > merge for other in kept):
                 kept.append(point)
         return kept
@@ -380,7 +548,8 @@ class BallDetector:
                 break
             pending = [fit[0] for fit in scored if self._separate(fit[0], accepted)]
             # Balls hidden in a blob with their neighbours show up once those are known.
-            residual = self._with_known(labels, accepted).generous[PAD_PX:-PAD_PX, PAD_PX:-PAD_PX]
+            inner = slice(PAD_PX, -PAD_PX)
+            residual, _, _ = self._with_known(labels, accepted).window(inner, inner)
             merge = CANDIDATE_MERGE * BALL_RADIUS_MM * self.px_per_mm
             pending += [
                 point
@@ -410,41 +579,42 @@ class BallDetector:
         skip: int | None = None,
     ) -> _Labels:
         """Labels with the outlines of known balls marked as neither foreground nor cloth."""
-        known = _Labels(
-            generous=labels.generous.copy(), strict=labels.strict.copy(), ring=labels.ring.copy()
+        known = (
+            np.zeros(labels.generous.shape, dtype=np.uint8)
+            if labels.known is None
+            else labels.known.copy()
         )
         for index, (centre, _, _) in enumerate(balls):
             if index == skip:
                 continue
             outline = self.outline(centre / self.px_per_mm)
             major, minor = outline.semi_axes_px
-            for layer in (known.generous, known.strict, known.ring):
-                cv2.ellipse(
-                    layer,
-                    (round((centre[0] + PAD_PX) * 16), round((centre[1] + PAD_PX) * 16)),
-                    (round(major * KNOWN_SCALE * 16), round(minor * KNOWN_SCALE * 16)),
-                    outline.angle_deg,
-                    0,
-                    360,
-                    _KNOWN,
-                    -1,
-                    cv2.LINE_8,
-                    4,
-                )
-        return known
+            cv2.ellipse(
+                known,
+                (round((centre[0] + PAD_PX) * 16), round((centre[1] + PAD_PX) * 16)),
+                (round(major * KNOWN_SCALE * 16), round(minor * KNOWN_SCALE * 16)),
+                outline.angle_deg,
+                0,
+                360,
+                1,
+                -1,
+                cv2.LINE_8,
+                4,
+            )
+        return _Labels(labels.generous, labels.strict, labels.ring, known)
 
     def _fit(self, labels: _Labels, start: FloatArray) -> tuple[FloatArray, float, float]:
         """Move a candidate to its best-fitting position; return it with fill and ring scores."""
         outline = self.outline(start / self.px_per_mm)
         half, reach = outline.half, outline.half + SEARCH_PX
         x, y = round(start[0]) + PAD_PX, round(start[1]) + PAD_PX
-        window = (slice(y - reach, y + reach + 1), slice(x - reach, x + reach + 1))
+        _, strict, ring = labels.window(
+            slice(y - reach, y + reach + 1), slice(x - reach, x + reach + 1)
+        )
         scores = np.asarray(
-            cv2.matchTemplate(labels.ring[window], outline.inside.astype(np.float32), cv2.TM_CCORR)
-            - cv2.matchTemplate(labels.ring[window], outline.ring.astype(np.float32), cv2.TM_CCORR)
-            - cv2.matchTemplate(
-                labels.strict[window], outline.near_ring.astype(np.float32), cv2.TM_CCORR
-            ),
+            cv2.matchTemplate(ring, outline.inside.astype(np.float32), cv2.TM_CCORR)
+            - cv2.matchTemplate(ring, outline.ring.astype(np.float32), cv2.TM_CCORR)
+            - cv2.matchTemplate(strict, outline.near_ring.astype(np.float32), cv2.TM_CCORR),
             dtype=np.float64,
         )
         row, column = np.unravel_index(int(np.argmax(scores)), scores.shape)
@@ -453,18 +623,16 @@ class BallDetector:
         centre = np.array(
             [round(start[0]) + column - SEARCH_PX + dx, round(start[1]) + row - SEARCH_PX + dy]
         )
-        top, left = y - reach + int(row), x - reach + int(column)
         size = 2 * half + 1
-        patch = (slice(top, top + size), slice(left, left + size))
-        fill = _share(labels.ring[patch][outline.inside], _FOREGROUND)
-        ring = np.concatenate(
-            [labels.ring[patch][outline.ring], labels.strict[patch][outline.near_ring]]
-        )
-        return centre, fill, _share(ring, _CLOTH)
+        patch = (slice(int(row), int(row) + size), slice(int(column), int(column) + size))
+        fill = _share(ring[patch][outline.inside], _FOREGROUND)
+        ring_scores = np.concatenate([ring[patch][outline.ring], strict[patch][outline.near_ring]])
+        return centre, fill, _share(ring_scores, _CLOTH)
 
     def _classify(self, view: Image, found: list[tuple[FloatArray, float, float]]) -> list[Ball]:
         hsv = np.asarray(cv2.cvtColor(view, cv2.COLOR_BGR2HSV), dtype=np.uint8)
-        whiteness = [self._white_share(hsv, centre) for centre, _, _ in found]
+        padded = np.pad(hsv, ((PAD_PX, PAD_PX), (PAD_PX, PAD_PX), (0, 0)))
+        whiteness = [self._white_share(padded, centre) for centre, _, _ in found]
         cue = int(np.argmax(whiteness)) if whiteness and max(whiteness) >= CUE_MIN_WHITE else -1
         return [
             Ball(
@@ -476,11 +644,12 @@ class BallDetector:
             for index, (centre, fill, ring) in enumerate(found)
         ]
 
-    def _white_share(self, hsv: Image, centre: FloatArray) -> float:
+    def _white_share(self, padded: Image, centre: FloatArray) -> float:
+        """Share of a ball's inner ellipse that is white, in the HSV view padded by
+        ``PAD_PX``."""
         outline = self.outline(centre / self.px_per_mm)
         half = outline.half
-        padded = np.pad(hsv, ((half, half), (half, half), (0, 0)))
-        x, y = round(centre[0]) + half, round(centre[1]) + half
+        x, y = round(centre[0]) + PAD_PX, round(centre[1]) + PAD_PX
         patch = padded[y - half : y + half + 1, x - half : x + half + 1]
         pixels = patch[outline.cue_area]
         white = (pixels[:, 1] < CUE_MAX_SATURATION) & (pixels[:, 2] > CUE_MIN_VALUE)
@@ -520,17 +689,21 @@ def silhouette(
 
 
 def foreground_masks(
-    view: Image, valid: NDArray[np.bool_], bed: NDArray[np.bool_] | None = None
+    view: Image,
+    valid: NDArray[np.bool_],
+    bed: NDArray[np.bool_] | None = None,
+    cloth: Image | None = None,
 ) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
     """Pixels of the ball-plane view that are not cloth: generous and strict.
 
     The generous mask also catches dark balls whose colour is close to the cloth, but
     includes some shadow; the strict mask leaves shadows out, but misses parts of dark
     balls. The local cloth colour is estimated from ``bed`` pixels only (default:
-    ``valid``), so the cushion face or rail seen past the bed does not tint it.
+    ``valid``), so the cushion face or rail seen past the bed does not tint it, unless a
+    ``cloth`` estimate is given.
     """
-    on_bed = valid if bed is None else bed
-    cloth = _cloth_estimate(view, on_bed)
+    if cloth is None:
+        cloth = _cloth_estimate(view, valid if bed is None else bed)
     pixels = view.astype(np.float32)
     cloth_float = cloth.astype(np.float32)
     total = pixels.sum(axis=2, keepdims=True) + 1
@@ -551,6 +724,29 @@ def foreground_masks(
         & valid
     )
     return _clean(generous), _clean(strict)
+
+
+def _small_grey(view: Image) -> NDArray[np.int16]:
+    grey = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
+    small = cv2.resize(grey, None, fx=CHANGE_SCALE, fy=CHANGE_SCALE, interpolation=cv2.INTER_AREA)
+    return np.asarray(small, dtype=np.int16)
+
+
+def _changed_tiles(grey: NDArray[np.int16], previous: NDArray[np.int16]) -> NDArray[np.bool_]:
+    """Tiles of the scaled view in which some pixel changed between two frames."""
+    different = np.abs(grey - previous) > CHANGE_GREY
+    rows, columns = (-(-size // CHANGE_TILE_PX) for size in different.shape)
+    padded = np.zeros((rows * CHANGE_TILE_PX, columns * CHANGE_TILE_PX), dtype=bool)
+    padded[: different.shape[0], : different.shape[1]] = different
+    tiles = padded.reshape(rows, CHANGE_TILE_PX, columns, CHANGE_TILE_PX).any(axis=(1, 3))
+    return np.asarray(tiles, dtype=bool)
+
+
+def _pixel(centre: FloatArray, shape: tuple[int, ...]) -> tuple[int, int]:
+    """The view pixel holding a centre, clipped to the view."""
+    row = min(max(round(float(centre[1])), 0), shape[0] - 1)
+    column = min(max(round(float(centre[0])), 0), shape[1] - 1)
+    return row, column
 
 
 def _chromaticity(pixels: NDArray[np.float32]) -> NDArray[np.float32]:
