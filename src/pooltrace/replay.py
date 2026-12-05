@@ -491,6 +491,14 @@ def _compare_object(
     path_error = (
         float(np.mean([_distance_to_polyline(p, path) for p in tracked])) if tracked else None
     )
+    stop_error, note = _object_stop(shot, records, prediction, object_id)
+    return path_error, stop_error, note
+
+
+def _object_stop(
+    shot: ShotLabel, records: list[FrameRecord], prediction: ShotPrediction, object_id: int
+) -> tuple[float | None, str]:
+    """Predicted against actual resting place of the first object ball, or why not."""
     predicted = next(
         (
             e.position_mm
@@ -499,12 +507,15 @@ def _compare_object(
         ),
         None,
     )
+    if predicted is None:
+        return None, "potted in the prediction"
     after = [r for r in records if r.time_s > shot.stroke_s + 0.5 and r.settled]
-    actual = next((p for i, p, _ in after[0].settled if i == object_id), None) if after else None
-    if predicted is None or actual is None:
-        reason = "potted in the prediction" if predicted is None else "not found once settled"
-        return path_error, None, reason
-    return path_error, float(np.hypot(*(predicted - actual))), ""
+    if not after:
+        return None, "the clip ends before the table settles"
+    actual = next((p for i, p, _ in after[0].settled if i == object_id), None)
+    if actual is None:
+        return None, "not found once the table settled"
+    return float(np.hypot(*(predicted - actual))), ""
 
 
 def _cue_track(
