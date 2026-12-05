@@ -54,6 +54,14 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what
   renders miss, such as cloth-covered cushions and lamp glare, so add new ones there
   (stills from `pooltrace record` are raw, lossless frames).
+- **Documentation site:** MkDocs Material from `doc/` (`mkdocs.yml`, hooks in
+  `scripts/mkdocs_hooks.py`), published from `main` to
+  <https://gardeman.github.io/pooltrace/> by `.github/workflows/docs.yml`, see
+  [ADR-0012](doc/adr/0012-documentation-site-and-community-standards.md).
+  `doc/reference/` is generated: after changing a command, option or route, run
+  `uv run python scripts/gen_reference.py` in the same commit; `scripts/check-docs.sh`
+  (pre-push and CI) fails when it is stale or the site has a broken link. Contributor
+  guidance for humans is in `CONTRIBUTING.md`; keep it in step with this file.
 - **What and why:** [`README.md`](README.md) holds the scope, requirements, targets
   and milestones. Read it before proposing designs.
 - **Decisions:** [`doc/adr/`](doc/adr/). Check the existing ADRs before suggesting
@@ -102,6 +110,8 @@ dependencies, locked in `uv.lock`.
 | Type check                            | `uv run mypy`                                                |
 | Run the tests                         | `uv run pytest`                                              |
 | Run the app                           | `uv run pooltrace --help`                                    |
+| Regenerate the CLI and API reference  | `uv run python scripts/gen_reference.py`                     |
+| Preview the docs site                 | `uv run mkdocs serve`                                        |
 | Serve the API on a clip               | `uv run pooltrace serve --video clips/m1/shot3.mp4 --loop`   |
 | Add a dev tool                        | `uv add --dev <package>`                                     |
 | Accept a false-positive secret        | `uv run detect-secrets scan --baseline .secrets.baseline`    |

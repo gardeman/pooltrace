@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/gardeman/pooltrace/security/advisories/new
+    about: Report security problems privately, not in a public issue (see SECURITY.md).
+  - name: Documentation
+    url: https://gardeman.github.io/pooltrace/
+    about: Usage, the command and HTTP API references, and the architecture decisions.

@@ -16,3 +16,6 @@ clips/
 .ruff_cache/
 .pytest_cache/
 .coverage
+
+# MkDocs build output
+site/

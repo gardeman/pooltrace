@@ -1,0 +1,65 @@
+# Documentation site, see doc/adr/0012-documentation-site-and-community-standards.md
+# Build: uv run mkdocs build --strict    Preview: uv run mkdocs serve
+site_name: pooltrace
+site_description: Live shot prediction for pool from a fixed, angled ceiling webcam.
+site_url: https://gardeman.github.io/pooltrace/
+repo_url: https://github.com/gardeman/pooltrace
+repo_name: gardeman/pooltrace
+edit_uri: edit/main/doc/
+docs_dir: doc
+copyright: pooltrace is MIT licensed.
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: green
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: green
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Usage: usage.md
+  - Server mode: server.md
+  - Reference:
+      - CLI: reference/cli.md
+      - HTTP API: reference/http-api.md
+  - Architecture decisions:
+      - decisions.md
+  - Contributing:
+      - contributing.md
+      - code-of-conduct.md
+      - security.md

@@ -3,6 +3,8 @@ name = "pooltrace"
 version = "0.0.0"
 description = "Live shot prediction for pool from a fixed, angled ceiling webcam."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "numpy>=2.2",
@@ -40,6 +42,7 @@ dev = [
     "deptry",
     "detect-secrets",
     "httpx2>=2.18.0",
+    "mkdocs-material>=9.8.2",
     "mypy",
     "pip-audit",
     "pre-commit",

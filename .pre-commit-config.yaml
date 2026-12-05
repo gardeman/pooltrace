@@ -122,3 +122,12 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push, manual]
+
+      # Documentation: generated references in sync, site builds (ADR-0012)
+      - id: docs
+        name: docs (references in sync, mkdocs build --strict)
+        entry: scripts/check-docs.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
