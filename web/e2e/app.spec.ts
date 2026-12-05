@@ -6,6 +6,7 @@ import { TOKEN } from "../playwright.config";
 const shots = process.env.SCREENSHOTS_DIR;
 
 async function screenshot(page: Page, name: string): Promise<void> {
+  await page.evaluate(() => window.scrollTo(0, 0));
   if (shots) await page.screenshot({ path: `${shots}/web-${name}.jpg`, type: "jpeg", quality: 80 });
 }
 
@@ -49,8 +50,36 @@ test("Play draws the live state over the video and aims by a click", async ({ pa
   if (!box) throw new Error("no canvas");
   await canvas.click({ position: { x: box.width * 0.75, y: box.height * 0.5 } });
   await expect(page.getByTestId("summary")).toContainText("mouse aim");
-  const state = await api<{ settings: unknown }>(page, "/api/status");
-  expect(state.settings).toBeTruthy();
+  // Aim at the object ball nearest the cue ball, read from the live state, for a contact.
+  const balls = await page.evaluate(
+    (url) =>
+      new Promise<{ position_mm: [number, number]; cue: boolean }[]>((resolve) => {
+        const socket = new WebSocket(url);
+        socket.onmessage = (event) => {
+          const state = JSON.parse(event.data);
+          if (state.balls.some((ball: { cue: boolean }) => ball.cue)) {
+            socket.close();
+            resolve(state.balls);
+          }
+        };
+      }),
+    `ws://${new URL(page.url()).host}/ws/state?token=${TOKEN}`,
+  );
+  const cue = balls.find((ball) => ball.cue);
+  if (!cue) throw new Error("no cue ball");
+  const [target] = balls
+    .filter((ball) => !ball.cue)
+    .sort(
+      (a, b) =>
+        Math.hypot(a.position_mm[0] - cue.position_mm[0], a.position_mm[1] - cue.position_mm[1]) -
+        Math.hypot(b.position_mm[0] - cue.position_mm[0], b.position_mm[1] - cue.position_mm[1]),
+    );
+  const aimed = await page.request.put("/api/aim", {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+    data: { point_mm: target.position_mm },
+  });
+  expect(aimed.ok()).toBe(true);
+  await expect(page.getByTestId("summary")).toContainText("hits");
   await page.getByRole("button", { name: "Both" }).click();
   await expect.poll(() => drawnPixels(page, "canvas-top")).toBeGreaterThan(500);
   await screenshot(page, "play");
@@ -74,8 +103,20 @@ test("changes the speed and the cue-tip offset", async ({ page }) => {
     .toMatchObject({ speed_mm_s: 3500 });
   const { settings } = await api<{ settings: { follow: number } }>(page, "/api/status");
   expect(settings.follow).toBeGreaterThan(0);
+  // Two changes in quick succession are both applied.
   await page.getByRole("button", { name: "Centre hit" }).click();
   await page.getByRole("button", { name: "medium" }).click();
+  await expect
+    .poll(
+      async () =>
+        (
+          await api<{ settings: { follow: number; side: number; speed_mm_s: number } }>(
+            page,
+            "/api/status",
+          )
+        ).settings,
+    )
+    .toMatchObject({ follow: 0, side: 0, speed_mm_s: 2000 });
 });
 
 test("calibrates the table step by step", async ({ page }) => {

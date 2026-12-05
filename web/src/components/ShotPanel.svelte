@@ -8,11 +8,17 @@ let settings = $derived(app.live.state?.settings ?? app.status?.settings ?? null
 let pending: ReturnType<typeof setTimeout> | null = null;
 let error = $state("");
 
+let changes: Record<string, unknown> = {};
+
+/** Queue a settings change; changes within 120 ms are sent together, none lost. */
 function send(change: Record<string, unknown>): void {
+  changes = { ...changes, ...change };
   if (pending) clearTimeout(pending);
   pending = setTimeout(async () => {
+    const batch = changes;
+    changes = {};
     try {
-      await app.api.put("/api/settings", change);
+      await app.api.put("/api/settings", batch);
       error = "";
     } catch (problem) {
       error = problem instanceof Error ? problem.message : String(problem);

@@ -123,7 +123,7 @@ async function saveTable(): Promise<void> {
     {#each steps as [id, label] (id)}
       <a href="#/setup/{id}" class:active={current === id}>
         {label}
-        {#if id === "table" && app.status?.calibrated} ✓{/if}
+        {#if id === "table" && app.status?.calibrated}<span class="done" data-testid="table-done">done</span>{/if}
       </a>
     {/each}
   </nav>
@@ -294,6 +294,14 @@ async function saveTable(): Promise<void> {
     background: var(--panel);
     color: var(--text);
     text-decoration: none;
+  }
+  .done {
+    margin-left: 6px;
+    font-size: 12px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: var(--good);
+    color: var(--bg);
   }
   .steps a.active {
     background: var(--accent);
