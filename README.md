@@ -9,6 +9,23 @@ Status: **prototype, milestone M4 (robustness).** The live feed, table calibrati
 ball detection and tracking, cue detection and shot prediction work, and recorded
 clips can be scored with `pooltrace replay`; the physical model (M5) comes next.
 
+## What it looks like
+
+![The live view while a player aims: every ball ringed and numbered, the cue's line locked on the cue ball, the predicted cue-ball path in white to a ghost ball at ball 11, that ball's path in cyan off a cushion, and the top-down view inset](doc/images/live-view.jpg)
+
+The player is lining up a shot. pooltrace has found every ball (magenta rings, the cue
+ball in white) and the cue (yellow line, "locked" once the aim is steady). It predicts
+the shot: the cue ball's path in white to the ghost ball where it meets ball 11, and ball
+11's path in cyan off the bottom cushion. The line at the bottom names the ball hit and
+how sure the prediction is; the top-down view is a second window in the app, inset here.
+
+![The same shot as an animation: the aim, then the stroke, after which the prediction is hidden until the balls have settled](doc/images/aim-and-shot.gif)
+
+Once the cue ball is struck the prediction is hidden until the table settles. Both
+images are the app's own output on a recorded test clip (`clips/m1/shot3.mp4`, not in
+git), with the camera's field of view assumed rather than calibrated; the animation is
+reduced in size and colour.
+
 ## Usage
 
 Requires [uv](https://docs.astral.sh/uv/). The calibration design is in
