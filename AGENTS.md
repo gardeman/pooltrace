@@ -8,12 +8,15 @@ here.
 
 pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
-- **Status:** prototype; milestone M0 (capture and calibrate) is implemented in
-  `src/pooltrace/`. Document new commands here.
+- **Status:** prototype; milestones M0 (capture and calibrate) and M1 (balls) are
+  implemented in `src/pooltrace/`. Document new commands here.
 - **Code layout:** a pure, tested core (`table`, `intrinsics`, `outline`, `pose`,
   `ballsize`, `manual`, `calibration`, `warp`) behind a thin OpenCV GUI shell
   (`cli`), with capture (`capture`, which also reads video files) and live-view
   rendering (`live`) kept testable, see [ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
+  Balls are detected in `balls` and tracked in `tracking`, see
+  [ADR-0005](doc/adr/0005-m1-ball-detection-and-tracking-design.md); the synthetic
+  renderer draws styled balls with shadows and, with `cushions=True`, cloth cushions.
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what

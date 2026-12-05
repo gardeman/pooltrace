@@ -32,6 +32,7 @@ from pooltrace.table import (
     playfield_length_mm,
     snap_table_size,
 )
+from pooltrace.tracking import BallFollower
 from pooltrace.warp import top_down
 
 if TYPE_CHECKING:
@@ -231,7 +232,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         if args.record:
             recorder = Recorder(Path(args.record), _clip_fps(camera) if live else camera.fps)
         try:
-            _run_live(camera, calibration, recorder, timed=live)
+            follower = None if args.no_balls else BallFollower(calibration)
+            _run_live(camera, calibration, recorder, follower, timed=live)
         finally:
             if recorder is not None:
                 recorder.close()
@@ -241,7 +243,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def _run_live(
-    camera: Camera, calibration: calib.Calibration, recorder: Recorder | None, *, timed: bool
+    camera: Camera,
+    calibration: calib.Calibration,
+    recorder: Recorder | None,
+    follower: BallFollower | None,
+    *,
+    timed: bool,
 ) -> None:
     first = camera.read()
     drift = calib.check_drift(calibration, first)
@@ -254,10 +261,15 @@ def _run_live(
         if recorder
         else "pooltrace: camera (q quits)"
     )
-    for frame in itertools.chain([first], camera.frames()):
+    start = time.monotonic()
+    for index, frame in enumerate(itertools.chain([first], camera.frames())):
+        now = time.monotonic()
         if recorder is not None:
-            recorder.write(frame, time.monotonic() if timed else None)
-        camera_view, top_down_view = render_live_views(frame, calibration, warning)
+            recorder.write(frame, now if timed else None)
+        # A clip's frames are timed by their index, so playback speed does not matter.
+        timestamp = now - start if timed else index / camera.fps
+        state = follower.update(frame, timestamp) if follower is not None else None
+        camera_view, top_down_view = render_live_views(frame, calibration, warning, state=state)
         cv2.imshow(title, camera_view)
         cv2.imshow("pooltrace: top-down", top_down_view)
         key = _key(RECORD_WAIT_MS if recorder else WAIT_MS)
@@ -339,6 +351,9 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="show the live feed and the top-down view")
     run.add_argument("--calibration", default="calibration.json")
     run.add_argument("--video", help="play a recorded video file instead of the webcam")
+    run.add_argument(
+        "--no-balls", action="store_true", help="only show the calibrated views (M0), no balls"
+    )
     run.add_argument("--record", help="also save the raw frames to this clip (.mp4 or .avi)")
     run.set_defaults(handler=cmd_run)
 
