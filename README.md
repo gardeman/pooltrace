@@ -5,8 +5,9 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M1 (balls).** The live feed, table calibration and ball
-detection and tracking work; aiming and prediction come in later milestones.
+Status: **prototype, milestone M2 (physics and overlay with manual aim).** The live
+feed, table calibration, ball detection and tracking, and shot prediction for an aim
+dragged with the mouse work; cue detection comes next.
 
 ## Usage
 
@@ -30,6 +31,15 @@ uv run pooltrace calibrate
 #    top-down view, and says whether the table has settled. q quits.
 uv run pooltrace run
 ```
+
+To aim, press and drag the left mouse button in either window: the cue ball is shot
+from its centre through the mouse point. `,` and `.` turn the aim by 0.1°, `<` and `>`
+by 1°, and `c` clears it. While the table is settled the predicted shot is drawn: the
+cue ball's path in white, the object ball's in cyan, a ring for each ghost ball, a
+light green disc on a pocket for a pot and a red cross for a miss. Events that a 1° aim
+error would change are orange, and a line at the bottom names the ball hit and the pot
+with their confidence. The model is geometric (stun shots, mirror cushions, no speed),
+see [ADR-0006](doc/adr/0006-m2-shot-prediction-and-manual-aim-design.md).
 
 Use `--camera N` before the command to pick another webcam, for example
 `uv run pooltrace --camera 1 run`.
