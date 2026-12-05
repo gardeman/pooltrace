@@ -12,13 +12,16 @@ ball detection and tracking, cue detection and shot prediction with a physics en
 
 ## What it looks like
 
-![The live view while a player aims: every ball ringed and numbered, the cue's line locked on the cue ball, the predicted cue-ball path in white to a ghost ball at ball 11, that ball's path in cyan off a cushion, and the top-down view inset](doc/images/live-view.jpg)
+![The live view while a player aims: every ball ringed and numbered, the cue's line locked on the cue ball, the predicted cue-ball path in white to a ghost ball at ball 11 where the cue ball stops, that ball's path in cyan off a cushion to where it stops, and the top-down view inset](doc/images/live-view.jpg)
 
 The player is lining up a shot. pooltrace has found every ball (magenta rings, the cue
 ball in white) and the cue (yellow line, "locked" once the aim is steady). It predicts
-the shot: the cue ball's path in white to the ghost ball where it meets ball 11, and ball
-11's path in cyan off the bottom cushion. The line at the bottom names the ball hit and
-how sure the prediction is; the top-down view is a second window in the app, inset here.
+the shot with a physics simulation: the cue ball's path in white to the ghost ball where
+it meets ball 11, and ball 11's path in cyan off the bottom cushion. A ring marks where
+each ball comes to rest; at this speed and with a centre hit the cue ball stops close to
+the contact. The line at the bottom names the ball hit, how sure the prediction is and
+the shot settings (1.50 m/s, centre hit); the top-down view is a second window in the
+app, inset here.
 
 ![The same shot as an animation: the aim, then the stroke, after which the prediction is hidden until the balls have settled](doc/images/aim-and-shot.gif)
 

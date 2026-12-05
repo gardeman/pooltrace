@@ -147,7 +147,10 @@ measured separately (M3, M4).
 `pooltrace replay` measures each struck cue ball's speed from its track in the first
 0.25 s, simulates the shot from the settled positions with a centre hit, and reports the
 distance between the predicted and the tracked cue-ball path up to the first contact and
-between the predicted and the actual stopping position.
+between the predicted and the actual stopping position. It does the same for the
+labelled first object ball, over its first 0.3 s after the contact and where it stops,
+and says why when a comparison is not possible (the clip ends first, the ball is potted
+or not found).
 
 ### Consequences
 
