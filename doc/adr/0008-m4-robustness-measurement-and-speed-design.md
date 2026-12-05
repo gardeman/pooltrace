@@ -20,7 +20,7 @@ improved behaviour:
   which leaves an aim error of about 1–3° on this camera. The cue casts a clear shadow
   on the cloth.
 * A struck cue ball is often lost: the M3 tracker kept its ID from the stroke to the
-  first contact in 5 of the 7 labelled shots in `clips/m1`.
+  first contact in 4 of the 7 labelled shots in `clips/m1`.
 * A false "shot in progress" starts when a player lifts the cue across the balls
   (`shot1.mp4` at 19.1 s). Hidden balls' tracks, coasting at rest, take over detections
   up to 25 cm away: another ball reappearing, or false detections along the cue.
@@ -120,7 +120,7 @@ offset per unit height), which is 0.3–7° on synthetic renders and under 4° i
 frames of the clips, so e depends on a one- or two-millimetre offset extrapolated some 160 mm past the
 ball. Measured:
 
-* Synthetic cues with a known light: elevation errors up to 7.4° (median 2.7°) where a
+* Synthetic cues with a known light: elevation errors up to 7.4° (median 2.9°) where a
   solution was found, and no solution in 4 of 24 cases.
 * The labelled real shots: no solution in four of eight shots (the hand's shadow or
   nothing was found), estimates jumping between 1° and 14° within half a second of
