@@ -113,3 +113,18 @@ def test_a_profile_for_another_size_of_table_is_refused(tmp_path: Path) -> None:
         cli._profile(str(path), size_by_name("7ft"))
     assert cli._profile(str(path), size_by_name("9ft")).name == "club 9ft"
     assert cli._profile(None, size_by_name("7ft")) == DEFAULT
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run"],
+        ["replay", "clip.mp4", "--labels", "l.json"],
+        ["measure-table", "c.mp4", "--out", "o"],
+    ],
+)
+def test_run_replay_and_measure_table_take_a_profile(command: list[str]) -> None:
+    parser = cli.build_parser()
+
+    assert parser.parse_args([*command, "--profile", "club.toml"]).profile == "club.toml"
+    assert parser.parse_args(command).profile is None  # the shipped default
