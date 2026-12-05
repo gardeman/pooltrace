@@ -271,4 +271,5 @@ between the predicted and the actual stopping position.
 
 * pooltool: <https://github.com/ekiefl/pooltool> (0.6.0). Its frame has x across the table
   and y along it; pooltrace's has x along the table, so the axes are swapped.
-* Measurement scripts and their outputs are listed in the pull request.
+* The individual measurements (each roll and each bounce) and the fitting details are
+  listed in the pull request that introduced this ADR (#10).
