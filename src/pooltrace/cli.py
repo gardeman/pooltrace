@@ -18,13 +18,22 @@ import cv2
 import numpy as np
 
 from pooltrace import calibration as calib
+from pooltrace.aim import ManualAim, cue_ball, predict_for_state
 from pooltrace.ballsize import cue_ball_diameter_px
 from pooltrace.capture import Camera, CameraError, Recorder, RecordingError, measure_fps
 from pooltrace.intrinsics import MIN_VIEWS, Intrinsics, calibrate, find_board
-from pooltrace.live import GREEN, RED, caption, draw_outline, render_live_views
+from pooltrace.live import (
+    GREEN,
+    RED,
+    TOP_DOWN_PX_PER_MM,
+    add_shot_overlay,
+    caption,
+    draw_outline,
+    render_live_views,
+)
 from pooltrace.manual import CornerPicker
 from pooltrace.outline import detect_playfield
-from pooltrace.pose import homography, orient_corners
+from pooltrace.pose import homography, orient_corners, table_point_at_height
 from pooltrace.table import (
     PLAYFIELD_ASPECT,
     STANDARD_SIZES,
@@ -50,6 +59,7 @@ RECORD_WAIT_MS = 1
 """Recording waits as little as possible for keys, so no camera frames are dropped."""
 SIZE_KEYS = {ord(size.name[0]): size for size in STANDARD_SIZES}
 """Keys 7, 8 and 9 pick a table size."""
+TOP_DOWN_WINDOW = "pooltrace: top-down"
 
 
 def _key(wait_ms: int = WAIT_MS) -> int:
@@ -261,6 +271,9 @@ def _run_live(
         if recorder
         else "pooltrace: camera (q quits)"
     )
+    aim = ManualAim()
+    if follower is not None:
+        _attach_aim(aim, title, calibration)
     start = time.monotonic()
     for index, frame in enumerate(itertools.chain([first], camera.frames())):
         now = time.monotonic()
@@ -269,14 +282,35 @@ def _run_live(
         # A clip's frames are timed by their index, so playback speed does not matter.
         timestamp = now - start if timed else index / camera.fps
         state = follower.update(frame, timestamp) if follower is not None else None
-        camera_view, top_down_view = render_live_views(frame, calibration, warning, state=state)
-        cv2.imshow(title, camera_view)
-        cv2.imshow("pooltrace: top-down", top_down_view)
+        views = render_live_views(frame, calibration, warning, state=state)
+        if state is not None:
+            prediction = predict_for_state(state, aim, calibration.table)
+            views = add_shot_overlay(views, calibration, prediction, aim.target_mm)
+        cv2.imshow(title, views[0])
+        cv2.imshow(TOP_DOWN_WINDOW, views[1])
         key = _key(RECORD_WAIT_MS if recorder else WAIT_MS)
+        cue = cue_ball(state) if state is not None else None
+        if aim.handle_key(key, cue.position_mm if cue is not None else None):
+            continue
         if key == ord("s") and recorder is not None:
             log.info("saved still %s", recorder.save_still(frame))
         elif key in (ord("q"), KEY_ESCAPE):
             break
+
+
+def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibration) -> None:
+    """Let the mouse drag the aim point in the camera and top-down windows (ADR-0006)."""
+
+    def from_camera(x: float, y: float) -> FloatArray:
+        point = np.array([x, y], dtype=np.float64)
+        return table_point_at_height(point, calibration.pose, calibration.intrinsics)
+
+    def from_top_down(x: float, y: float) -> FloatArray:
+        return np.array([x, y], dtype=np.float64) / TOP_DOWN_PX_PER_MM
+
+    for window, to_table in ((camera_window, from_camera), (TOP_DOWN_WINDOW, from_top_down)):
+        cv2.namedWindow(window)
+        cv2.setMouseCallback(window, aim.mouse_callback(to_table))
 
 
 # pooltrace record
