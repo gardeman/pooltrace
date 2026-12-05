@@ -10,8 +10,8 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
 - **Status:** prototype; milestones M0 (capture and calibrate), M1 (balls), M2
   (physics and overlay with manual aim), M3 (cue detection), M4 (robustness), M5
-  (physical model), M6 (table profiles) and M7 (server mode) are implemented in
-  `src/pooltrace/`; M8 (a web UI in `web/`) is next.
+  (physical model), M6 (table profiles), M7 (server mode) and M8 (web UI) are
+  implemented in `src/pooltrace/` and `web/`.
   Document new commands here.
 - **Python 3.13:** pooltool (the physics engine) supports Python up to 3.13 and, on
   Linux, a panda3d build from panda3d's own archive, configured as a uv index in
@@ -49,6 +49,14 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   (the commands use the same functions), see
   [ADR-0011](doc/adr/0011-m7-server-mode-design.md). Test the server headless with
   FastAPI's test client on synthetic clips (`tests/test_server.py`).
+  The web app in `web/` (Svelte 5 + Vite + TypeScript, pnpm) uses only that API, see
+  [ADR-0013](doc/adr/0013-m8-web-ui-design.md) and `doc/web-app.md`. Its API types
+  (`web/src/lib/api-types.ts`) are generated from `doc/reference/openapi.json`: after
+  changing a route, run `uv run python scripts/gen_reference.py` and `pnpm types` in
+  `web/`. Logic goes in `web/src/lib/` with Vitest tests next to it; screens in
+  `web/src/routes/`. `scripts/check-web.sh` (pre-push and CI) runs Biome, svelte-check,
+  Vitest, the build, Playwright end to end against `pooltrace serve` on a synthetic table
+  (`web/e2e/`), and `pnpm audit`.
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what
@@ -112,6 +120,9 @@ dependencies, locked in `uv.lock`.
 | Run the app                           | `uv run pooltrace --help`                                    |
 | Regenerate the CLI and API reference  | `uv run python scripts/gen_reference.py`                     |
 | Preview the docs site                 | `uv run mkdocs serve`                                        |
+| Build the web app                     | `cd web && pnpm install && pnpm build`                       |
+| Run the web app's checks              | `scripts/check-web.sh`                                       |
+| Regenerate the web app's API types    | `cd web && pnpm types`                                       |
 | Serve the API on a clip               | `uv run pooltrace serve --video clips/m1/shot3.mp4 --loop`   |
 | Add a dev tool                        | `uv add --dev <package>`                                     |
 | Accept a false-positive secret        | `uv run detect-secrets scan --baseline .secrets.baseline`    |

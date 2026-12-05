@@ -106,10 +106,14 @@ one token is what a player at the table needs.
 
 * `pnpm build` writes `web/dist/`, which is not committed.
 * `pooltrace serve --web-dir DIR` (default `web/dist`) serves it.
-* Without a build, the M7 test page is shown with a line saying how to build the app.
-* The app's files need the token like every other request. The printed `?token=` link
-  opens it, and the app then keeps the token in the browser's local storage and
-  removes it from the address bar.
+* Without a build, the M7 test page (which needs the token) is shown, with a line
+  saying how to build the app.
+* The app's own static files (`/`, `/assets/…`, the icon) are served **without** the
+  token. They hold no data, and a browser without a token must reach the Connect
+  screen. Everything else still needs the token: the API, the WebSocket, the streams
+  and the schema, even if a file of the same name were in the build.
+* The printed `?token=` link opens the app. The app then keeps the token in the
+  browser's local storage and removes it from the address bar.
 
 ### Routing
 
@@ -149,15 +153,16 @@ real server.
 
 * **Vitest** covers the projection, the drawing, the tip picker, routing, the token
   handling, and each state of the plan as a component.
-* **Playwright** starts `pooltrace serve` on a synthetic clip and calibration rendered
-  by `tests/synthetic.py`, then drives headless Chromium through:
+* **Playwright** starts `pooltrace serve` on a synthetic clip rendered by
+  `tests/synthetic.py`, calibrated by detecting its outline as a user would (so the
+  drift check agrees), then drives headless Chromium through:
   * connecting (and a wrong token);
   * Play: the live state drawn, and aiming by a click;
   * the shot settings;
   * a table calibration step;
   * a job;
   * the phone layout at 390 px.
-* It also takes the documentation's screenshots.
+* With `SCREENSHOTS_DIR` set, the same tests take the documentation's screenshots.
 
 ### Lint and format
 

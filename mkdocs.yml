@@ -54,6 +54,7 @@ nav:
   - Getting started: getting-started.md
   - Usage: usage.md
   - Server mode: server.md
+  - Web app: web-app.md
   - Reference:
       - CLI: reference/cli.md
       - HTTP API: reference/http-api.md

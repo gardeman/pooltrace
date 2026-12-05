@@ -20,8 +20,10 @@ access token: 3q2...
 API schema: http://127.0.0.1:8000/docs?token=3q2...
 ```
 
-Open one of the addresses for the **test page**: the live video with the balls and the
-predicted shot drawn over it. Click to aim; right-click clears the aim.
+Open one of the addresses for the [web app](web-app.md), once it is built
+(`cd web && pnpm install && pnpm build`), with Play, Setup, Review, Jobs and Status.
+Without a build, the address shows a simple test page: the live video with the balls and
+the predicted shot drawn over it, where a click aims and a right-click clears the aim.
 
 ## Access
 
