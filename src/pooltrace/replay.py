@@ -1,0 +1,373 @@
+"""Replaying recorded clips through the live pipeline and scoring shots (ADR-0008).
+
+Each frame goes through ball detection, tracking, the cue, the shot phases, the
+prediction and the drawing of the live view, exactly as ``pooltrace run`` does, without
+windows. Per labelled shot the report compares:
+
+* when the shot phase started with the stroke;
+* the cue's aim (the last aim before the shot phase) with where the cue ball went;
+* the predicted first object ball with the labelled one, and its predicted direction;
+* whether the cue ball's track survived from the stroke to the first contact.
+
+It also lists shot phases that no stroke explains, and the time per frame.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import statistics
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from pooltrace import calibration as calib
+from pooltrace.aim import ManualAim
+from pooltrace.intrinsics import Intrinsics
+from pooltrace.live import add_shot_overlay, render_live_views
+from pooltrace.outline import detect_playfield
+from pooltrace.shot import Phase, ShotFollower, shot_overlay
+from pooltrace.table import size_by_name
+from pooltrace.tracking import BallFollower
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
+    from pooltrace.calibration import Calibration
+    from pooltrace.types import FloatArray, Image
+
+SHOT_MATCH_S = 0.5
+"""A shot phase starting this close to a labelled stroke belongs to it."""
+CONTACT_MATCH_MM = 40.0
+"""A predicted object ball this close to the labelled one's spot is the same ball."""
+AIM_LOOKBACK_S = 1.5
+"""How far before the shot phase an aim may be to count as the aim for the shot."""
+
+
+@dataclass(frozen=True)
+class ShotLabel:
+    """One labelled stroke (see ``tests/data/m1-shots.json`` for how they are measured)."""
+
+    clip: str
+    stroke_s: float
+    cue_ball_mm: FloatArray
+    cue_travel_deg: float | None
+    first_contact_mm: FloatArray | None
+    contact_s: float | None
+    object_deg: float | None
+
+
+@dataclass(frozen=True)
+class Labels:
+    shots: list[ShotLabel]
+    no_shot: list[tuple[str, float]]
+    """(clip, time) where play paused but nothing was struck."""
+    assumed_fov_deg: float
+    table: str
+
+
+def load_labels(path: Path) -> Labels:
+    """Read a shot labels file."""
+    data = json.loads(path.read_text())
+
+    def point(value: Any) -> FloatArray | None:
+        return None if value is None else np.array(value, dtype=np.float64)
+
+    shots = [
+        ShotLabel(
+            clip=item["clip"],
+            stroke_s=float(item["stroke_s"]),
+            cue_ball_mm=np.array(item["cue_ball_mm"], dtype=np.float64),
+            cue_travel_deg=item.get("cue_travel_deg"),
+            first_contact_mm=point(item.get("first_contact_mm")),
+            contact_s=item.get("contact_s"),
+            object_deg=item.get("object_deg"),
+        )
+        for item in data["shots"]
+    ]
+    no_shot = [(item["clip"], float(item["time_s"])) for item in data.get("no_shot", [])]
+    calibration = data["calibration"]
+    return Labels(
+        shots, no_shot, float(calibration["assumed_horizontal_fov_deg"]), calibration["table"]
+    )
+
+
+@dataclass(frozen=True)
+class FrameRecord:
+    """What the pipeline made of one frame."""
+
+    time_s: float
+    phase: Phase
+    seconds: float
+    """Processing time for the frame (not counting decoding)."""
+    aim_deg: float | None = None
+    locked: bool = False
+    object_ball: int | None = None
+    object_mm: FloatArray | None = None
+    object_deg: float | None = None
+    cue_id: int | None = None
+    cue_mm: FloatArray | None = None
+    """The tracked cue ball (the snapshot's cue ball id) in this frame, if reported."""
+    elevation_deg: float | None = None
+
+
+def assumed_calibration(frame: Image, fov_deg: float, table: str) -> Calibration:
+    """Calibration from a clip's first frame, for a camera with no intrinsics file: the
+    table outline is detected and the lens is assumed ideal with the given horizontal
+    field of view (as in the real-frame tests)."""
+    height, width = frame.shape[:2]
+    focal = (width / 2) / math.tan(math.radians(fov_deg / 2))
+    matrix = np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1.0]])
+    intrinsics = Intrinsics(matrix, np.zeros(5), (width, height), rms_error=0.0)
+    detection = detect_playfield(frame)
+    if detection.corners is None:
+        msg = f"no table outline in the first frame: {detection.reason}"
+        raise ValueError(msg)
+    return calib.build_calibration(
+        detection.corners, intrinsics, size_by_name(table), calib.CornerSource.AUTO
+    )
+
+
+def replay(
+    frames: Iterable[Image], calibration: Calibration, fps: float, *, elevation_deg: float
+) -> list[FrameRecord]:
+    """Run the live pipeline over the frames; return a record per frame."""
+    balls = BallFollower(calibration)
+    shots = ShotFollower(calibration, elevation_deg)
+    manual = ManualAim()
+    records = []
+    cue_id: int | None = None
+    for index, frame in enumerate(frames):
+        timestamp = index / fps
+        start = time.perf_counter()
+        state = balls.update(frame, timestamp)
+        view = shots.update(frame, state, timestamp)
+        overlay = shot_overlay(view, manual, calibration.table)
+        add_shot_overlay(render_live_views(frame, calibration, state=state), calibration, overlay)
+        seconds = time.perf_counter() - start
+        snapshot_cue = next((ball for ball in view.balls if ball.is_cue), None)
+        if snapshot_cue is not None:
+            cue_id = snapshot_cue.id
+        tracked = next((ball for ball in state.balls if ball.id == cue_id), None)
+        record = FrameRecord(
+            time_s=timestamp,
+            phase=view.phase,
+            seconds=seconds,
+            cue_id=cue_id,
+            cue_mm=None if tracked is None else tracked.position_mm,
+        )
+        if view.cue_aim is not None:
+            prediction = overlay.prediction
+            object_mm = object_deg = None
+            if prediction is not None and prediction.object_ball is not None:
+                object_mm = next(
+                    b.position_mm for b in view.balls if b.id == prediction.object_ball
+                )
+                path = next(
+                    p.points_mm for p in prediction.paths if p.ball == prediction.object_ball
+                )
+                if len(path) > 1:
+                    object_deg = _bearing(path[1] - path[0])
+            record = FrameRecord(
+                time_s=timestamp,
+                phase=view.phase,
+                seconds=seconds,
+                aim_deg=_bearing(view.cue_aim.aim),
+                locked=view.cue_aim.locked,
+                object_ball=None if prediction is None else prediction.object_ball,
+                object_mm=object_mm,
+                object_deg=object_deg,
+                cue_id=cue_id,
+                cue_mm=record.cue_mm,
+                elevation_deg=view.cue_aim.elevation_deg,
+            )
+        records.append(record)
+    return records
+
+
+def _bearing(vector: FloatArray) -> float:
+    return math.degrees(math.atan2(float(vector[1]), float(vector[0])))
+
+
+def _angle_error(got: float, want: float) -> float:
+    return (got - want + 180.0) % 360.0 - 180.0
+
+
+def shot_starts(records: list[FrameRecord]) -> list[float]:
+    """Times at which a shot phase began."""
+    starts = []
+    for previous, current in itertools.pairwise(records):
+        if current.phase is Phase.SHOT and previous.phase is not Phase.SHOT:
+            starts.append(current.time_s)
+    return starts
+
+
+@dataclass(frozen=True)
+class ShotScore:
+    """How the pipeline did on one labelled shot."""
+
+    label: ShotLabel
+    shot_start_s: float | None
+    aim_deg: float | None
+    aim_locked: bool
+    elevation_deg: float | None
+    aim_error_deg: float | None
+    contact_correct: bool | None
+    """None when the label has no first contact or there was no prediction."""
+    object_error_deg: float | None
+    cue_track_kept: bool | None
+    """None when the label has no contact time."""
+
+
+@dataclass
+class ClipScore:
+    clip: str
+    shots: list[ShotScore] = field(default_factory=list)
+    false_shot_starts: list[float] = field(default_factory=list)
+    frame_ms: list[float] = field(default_factory=list)
+
+
+def score_clip(clip: str, records: list[FrameRecord], labels: Labels) -> ClipScore:
+    """Score one clip's records against its labelled shots."""
+    result = ClipScore(clip, frame_ms=[record.seconds * 1000.0 for record in records])
+    starts = shot_starts(records)
+    shots = [shot for shot in labels.shots if shot.clip == clip]
+    explained = set()
+    for shot in shots:
+        start = min(
+            (s for s in starts if abs(s - shot.stroke_s) <= SHOT_MATCH_S),
+            key=lambda s: abs(s - shot.stroke_s),
+            default=None,
+        )
+        if start is not None:
+            explained.add(start)
+        result.shots.append(_score_shot(shot, start, records))
+    result.false_shot_starts = [s for s in starts if s not in explained]
+    return result
+
+
+def _score_shot(shot: ShotLabel, start: float | None, records: list[FrameRecord]) -> ShotScore:
+    end = start if start is not None else shot.stroke_s
+    aiming = [
+        record
+        for record in records
+        if end - AIM_LOOKBACK_S <= record.time_s < end and record.aim_deg is not None
+    ]
+    last = aiming[-1] if aiming else None
+    aim_error = None
+    if last is not None and last.aim_deg is not None and shot.cue_travel_deg is not None:
+        aim_error = _angle_error(last.aim_deg, shot.cue_travel_deg)
+    contact = None
+    if last is not None and shot.first_contact_mm is not None:
+        contact = last.object_mm is not None and bool(
+            float(np.hypot(*(last.object_mm - shot.first_contact_mm))) <= CONTACT_MATCH_MM
+        )
+    object_error = None
+    if contact and last is not None and last.object_deg is not None and shot.object_deg is not None:
+        object_error = _angle_error(last.object_deg, shot.object_deg)
+    return ShotScore(
+        label=shot,
+        shot_start_s=start,
+        aim_deg=None if last is None else last.aim_deg,
+        aim_locked=last is not None and last.locked,
+        elevation_deg=None if last is None else last.elevation_deg,
+        aim_error_deg=aim_error,
+        contact_correct=contact,
+        object_error_deg=object_error,
+        cue_track_kept=_cue_track_kept(shot, records),
+    )
+
+
+def _cue_track_kept(shot: ShotLabel, records: list[FrameRecord]) -> bool | None:
+    """Whether the cue ball's track was reported from the stroke to the first contact and
+    had followed the ball at least half way to the contact."""
+    if shot.contact_s is None or shot.first_contact_mm is None:
+        return None
+    before = [r for r in records if r.time_s < shot.stroke_s and r.cue_id is not None]
+    if not before:
+        return False
+    cue_id = before[-1].cue_id
+    during = [r for r in records if shot.stroke_s <= r.time_s <= shot.contact_s]
+    if not during or any(r.cue_id != cue_id or r.cue_mm is None for r in during):
+        return False
+    last = during[-1].cue_mm
+    assert last is not None  # noqa: S101 - checked above
+    travelled = float(np.hypot(*(last - shot.cue_ball_mm)))
+    gap = float(np.hypot(*(shot.first_contact_mm - shot.cue_ball_mm)))
+    return travelled >= 0.5 * gap
+
+
+def format_report(scores: list[ClipScore]) -> str:
+    """A plain-text report of the clip scores and their totals."""
+    lines = []
+    all_ms: list[float] = []
+    totals = _Totals()
+    for clip in scores:
+        all_ms += clip.frame_ms
+        median = statistics.median(clip.frame_ms) if clip.frame_ms else float("nan")
+        lines.append(f"{clip.clip}: {len(clip.frame_ms)} frames, median {median:.0f} ms per frame")
+        for shot in clip.shots:
+            totals.shots += 1
+            label = shot.label
+            if shot.shot_start_s is None:
+                timing = "no shot phase"
+            else:
+                totals.found += 1
+                timing = f"shot phase {shot.shot_start_s - label.stroke_s:+.2f} s"
+            parts = [f"  stroke {label.stroke_s:.2f} s: {timing}"]
+            if shot.aim_error_deg is not None:
+                totals.aims.append(abs(shot.aim_error_deg))
+                lock = "locked" if shot.aim_locked else "not locked"
+                elevation = (
+                    f", elevation {shot.elevation_deg:.1f} deg" if shot.elevation_deg else ""
+                )
+                parts.append(f"aim error {shot.aim_error_deg:+.1f} deg ({lock}{elevation})")
+            elif label.cue_travel_deg is not None:
+                parts.append("no cue aim")
+            if shot.contact_correct is not None:
+                totals.contacts.append(shot.contact_correct)
+                parts.append("first contact " + ("right" if shot.contact_correct else "WRONG"))
+            if shot.object_error_deg is not None:
+                totals.objects.append(abs(shot.object_error_deg))
+                parts.append(f"object direction error {shot.object_error_deg:+.1f} deg")
+            if shot.cue_track_kept is not None:
+                totals.kept.append(shot.cue_track_kept)
+                parts.append("cue track " + ("kept" if shot.cue_track_kept else "LOST"))
+            lines.append("; ".join(parts))
+        lines.extend(
+            f"  FALSE shot phase at {start:.2f} s (no stroke)" for start in clip.false_shot_starts
+        )
+    lines.append(_totals(totals, all_ms, sum(len(c.false_shot_starts) for c in scores)))
+    return "\n".join(lines)
+
+
+@dataclass
+class _Totals:
+    shots: int = 0
+    found: int = 0
+    aims: list[float] = field(default_factory=list)
+    contacts: list[bool] = field(default_factory=list)
+    objects: list[float] = field(default_factory=list)
+    kept: list[bool] = field(default_factory=list)
+
+
+def _totals(totals: _Totals, all_ms: list[float], false_shots: int) -> str:
+    def mean(values: list[float]) -> str:
+        return f"{statistics.mean(values):.2f}" if values else "n/a"
+
+    def count(values: list[bool]) -> str:
+        return f"{sum(values)}/{len(values)}"
+
+    median = statistics.median(all_ms) if all_ms else float("nan")
+    return (
+        f"total: shot phases {totals.found}/{totals.shots}, false shot phases "
+        f"{false_shots}, mean |aim error| {mean(totals.aims)} deg over "
+        f"{len(totals.aims)} shots, first contact right {count(totals.contacts)}, mean "
+        f"|object direction error| {mean(totals.objects)} deg, cue track kept "
+        f"{count(totals.kept)}, median {median:.0f} ms per frame "
+        f"({1000.0 / median if median else 0:.1f} fps)"
+    )
