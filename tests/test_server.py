@@ -7,7 +7,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import cv2
 import numpy as np
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from pooltrace import calibration as calib
+from pooltrace.cli import main as cli_main
 from pooltrace.engine import Engine, Settings, Source
 from pooltrace.overlay import camera_projection
 from pooltrace.profile import default_profile, save_profile
@@ -409,3 +410,128 @@ def test_a_linked_folder_in_the_data_directory_is_used(tmp_path: Path, data_dir:
         listed = [clip["path"] for clip in client.get("/api/clips", headers=AUTH).json()]
         assert "clips/table.avi" in listed
         assert states(client, 1)[0]["frame"] >= 0
+
+
+# Every setting and the source, through the API.
+
+
+def test_every_setting_can_be_changed_and_bad_values_are_refused(
+    client: TestClient, data_dir: Path
+) -> None:
+    seven = default_profile().with_values(name="home 7ft", rolling_resistance=0.011)
+    save_profile(seven, data_dir / "profiles" / "home-7ft.toml")
+
+    elevation = client.put("/api/settings", headers=AUTH, json={"cue_elevation_deg": 15.0})
+    geometric = client.put("/api/settings", headers=AUTH, json={"model": "geometric"})
+    status = client.get("/api/status", headers=AUTH).json()
+    home = {"model": "physical", "profile": "profiles/home-7ft.toml"}
+    physical = client.put("/api/settings", headers=AUTH, json=home)
+    default = client.put(
+        "/api/settings", headers=AUTH, json={"profile": "", "cue_elevation_deg": 10.0}
+    )
+
+    assert elevation.json()["cue_elevation_deg"] == 15.0
+    assert geometric.json()["model"] == "geometric"
+    assert status["shot_settings"]
+    assert physical.json()["profile"] == "profiles/home-7ft.toml"
+    assert physical.json()["model"] == "physical"
+    assert default.json()["profile"] is None
+    for bad in ({"cue_elevation_deg": 60.0}, {"cue_elevation_deg": -1.0}, {"follow": 0.9},
+                {"profile": "profiles/missing.toml"}):  # fmt: skip
+        assert client.put("/api/settings", headers=AUTH, json=bad).status_code in (400, 404), bad
+    assert wait_until(lambda: states(client, 1)[0]["calibrated"])
+
+
+def test_the_source_switches_to_another_clip(board_client: TestClient) -> None:
+    switched = board_client.put("/api/source", headers=AUTH,
+                                json={"video": "clips/table.avi", "loop": True})  # fmt: skip
+    frame = wait_until(lambda: next((s for s in states(board_client, 2)), None))
+    status = board_client.get("/api/status", headers=AUTH).json()
+
+    assert switched.json() == {"camera": None, "video": "clips/table.avi", "loop": True}
+    assert status["source"]["video"] == "clips/table.avi"
+    assert status["image_size"] == [1920, 1080]
+    assert frame["frame"] >= 0
+    assert board_client.put("/api/source", headers=AUTH, json={}).status_code == 400
+    assert (
+        board_client.put("/api/source", headers=AUTH, json={"video": "clips/none.avi"}).status_code
+        == 404
+    )
+
+
+class FakeWebcam:
+    """Stands in for ``capture.Camera`` on a webcam index: endless copies of one frame."""
+
+    opened: ClassVar[list[int | str]] = []
+
+    def __init__(
+        self, source: int | str = 0, width: int | None = None, height: int | None = None
+    ) -> None:
+        del width, height
+        self.opened.append(source)
+        self.frame = np.full((480, 640, 3), 90, np.uint8)
+
+    @property
+    def fps(self) -> float:
+        return FPS
+
+    def read(self) -> np.ndarray:
+        return self.frame
+
+    def frames(self) -> Iterator[np.ndarray]:
+        while True:
+            time.sleep(1 / FPS)  # like a webcam, which delivers frames at its own rate
+            yield self.frame
+
+    def close(self) -> None:
+        pass
+
+
+def test_the_webcam_is_the_source_by_default(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("pooltrace.engine.Camera", FakeWebcam)
+    FakeWebcam.opened = []
+    engine = Engine(data_dir, Source(camera=2), None, Settings(model="geometric"))
+
+    for client in running(engine):
+        messages = states(client, 3)
+        status = client.get("/api/status", headers=AUTH).json()
+        raw = jpegs(client.get(f"/stream/raw.mjpg?token={TOKEN}&frames=1").content)
+        assert status["source"] == {"camera": 2, "video": None, "loop": False}
+        assert status["state"] == "running"
+        assert not status["calibrated"]
+        assert [m["frame"] for m in messages] == sorted({m["frame"] for m in messages})
+        assert raw[0].shape == (480, 640, 3)
+    assert FakeWebcam.opened == [2]
+
+
+def test_pooltrace_serve_prints_the_token_and_addresses_and_serves_the_app(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    served: dict[str, Any] = {}
+
+    def fake_run(app: Any, host: str, port: int, log_level: str) -> None:
+        del log_level
+        served.update(host=host, port=port)
+        with TestClient(app) as client:
+            served["refused"] = client.get("/api/status").status_code
+            served["status"] = client.get("/api/status?token=fixed-token").json()
+
+    monkeypatch.setattr("pooltrace.engine.Camera", FakeWebcam)
+    monkeypatch.setattr("pooltrace.cli.uvicorn.run", fake_run)
+    monkeypatch.chdir(data_dir)
+    FakeWebcam.opened = []
+
+    code = cli_main(["--camera", "1", "serve", "--token", "fixed-token", "--port", "8123",
+                     "--model", "geometric", "--calibration", "none.json"])  # fmt: skip
+    printed = capsys.readouterr().out
+
+    assert code == 0
+    assert served["host"] == "0.0.0.0"  # noqa: S104 - the local network, by design
+    assert served["port"] == 8123
+    assert served["refused"] == 401
+    assert served["status"]["source"]["camera"] == 1
+    assert "access token: fixed-token" in printed
+    assert "http://127.0.0.1:8123/?token=fixed-token" in printed
+    assert FakeWebcam.opened == [1]
