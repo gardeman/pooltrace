@@ -23,12 +23,13 @@ from typing import TYPE_CHECKING, Annotated, Any
 import cv2
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from pooltrace import calibration as calib
 from pooltrace import jobs as jobs_mod
-from pooltrace.engine import Engine, EngineError, Source, data_name, data_path
+from pooltrace.engine import Engine, EngineError, Source, data_name, data_path, list_cameras
 from pooltrace.live import add_shot_overlay, render_live_views
 from pooltrace.overlay import camera_projection
 from pooltrace.profile import ProfileError, default_profile, load_profile
@@ -51,6 +52,13 @@ CLIP_SUFFIXES = (".mp4", ".avi", ".mov", ".mkv")
 PROJECTION_GRID = 9
 """Table points per side used to fit the projection homography."""
 WEBSOCKET_POLICY_VIOLATION = 1008
+PROTECTED_PREFIXES = ("/api", "/ws", "/stream", "/docs", "/redoc", "/openapi.json")
+"""Paths that always need the token, even when a file of the same name were in the app."""
+BUILD_HINT = (
+    '<p class="muted">This is the test page. Build the web app for the full interface: '
+    "<code>cd web &amp;&amp; pnpm install &amp;&amp; pnpm build</code>, then restart "
+    "<code>pooltrace serve</code>.</p>"
+)
 
 WidthQuery = Annotated[int | None, Query(gt=0, description="scale frames to this width")]
 FpsQuery = Annotated[
@@ -64,14 +72,25 @@ def new_token() -> str:
 
 
 class TokenGuard:
-    """ASGI middleware: refuse every HTTP request and WebSocket without the token."""
+    """ASGI middleware: refuse every HTTP request and WebSocket without the token, except
+    the built app's static files, which hold no data (ADR-0013)."""
 
-    def __init__(self, app: ASGIApp, token: str) -> None:
+    def __init__(
+        self, app: ASGIApp, token: str, public: Callable[[str], bool] | None = None
+    ) -> None:
         self.app = app
         self.token = token
+        self.public = public or (lambda _: False)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or self._allowed(scope):
+            await self.app(scope, receive, send)
+            return
+        if (
+            scope["type"] == "http"
+            and scope.get("method") in ("GET", "HEAD")
+            and self.public(scope["path"])
+        ):
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":
@@ -176,8 +195,12 @@ class _Setup:
         self.proposal: TableProposal | None = None
 
 
-def create_app(engine: Engine, token: str, jobs: jobs_mod.Jobs | None = None) -> FastAPI:  # noqa: C901, PLR0915 - one route per function
-    """The pooltrace API around a started ``engine``, guarded by ``token``."""
+def create_app(  # noqa: C901, PLR0915 - one route per function
+    engine: Engine, token: str, jobs: jobs_mod.Jobs | None = None, web_dir: Path | None = None
+) -> FastAPI:
+    """The pooltrace API around a started ``engine``, guarded by ``token``, serving the
+    built web app from ``web_dir`` when it holds one (ADR-0013)."""
+    app_dir = web_dir if web_dir is not None and (web_dir / "index.html").is_file() else None
     job_runner = jobs or jobs_mod.Jobs()
     setup = _Setup()
     data_dir = engine.data_dir
@@ -193,7 +216,7 @@ def create_app(engine: Engine, token: str, jobs: jobs_mod.Jobs | None = None) ->
         summary="Live shot prediction for pool: control, live state and video (ADR-0011).",
         lifespan=lifespan,
     )
-    app.add_middleware(TokenGuard, token=token)
+    app.add_middleware(TokenGuard, token=token, public=_public_files(app_dir))
 
     @app.exception_handler(EngineError)
     @app.exception_handler(SetupError)
@@ -212,12 +235,29 @@ def create_app(engine: Engine, token: str, jobs: jobs_mod.Jobs | None = None) ->
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def page() -> str:
-        return resources.files("pooltrace").joinpath("static/index.html").read_text()
+        if app_dir is not None:
+            return (app_dir / "index.html").read_text()
+        test_page = resources.files("pooltrace").joinpath("static/index.html").read_text()
+        return test_page.replace("<!-- build-hint -->", BUILD_HINT)
 
     @app.get("/api/status", tags=["status"])
     def status() -> dict[str, Any]:
         """Source, calibration, settings, recording and timing of the live pipeline."""
         return engine.status()
+
+    @app.get("/api/cameras", tags=["settings"])
+    def cameras() -> list[dict[str, Any]]:
+        """Webcams that open (indexes 0-9); the one in use is not opened again."""
+        in_use = engine.source.camera if engine.source.video is None else None
+        return list_cameras(in_use)
+
+    @app.get("/api/frame.jpg", tags=["video"], response_class=Response)
+    def frame(width: WidthQuery = None) -> Response:
+        """The latest camera frame as one JPEG."""
+        latest = engine.latest()
+        if latest is None:
+            raise HTTPException(503, "no frame yet")
+        return Response(encode_jpeg(latest.image, width), media_type="image/jpeg")
 
     @app.get("/api/settings", tags=["settings"])
     def get_settings() -> dict[str, Any]:
@@ -297,6 +337,31 @@ def create_app(engine: Engine, token: str, jobs: jobs_mod.Jobs | None = None) ->
                 listed.append(_profile_entry(data_name(data_dir, found), load_profile(found)))
             except (ProfileError, OSError):
                 continue
+        return listed
+
+    @app.get("/api/labels", tags=["files"])
+    def labels() -> list[dict[str, Any]]:
+        """Shot-label files for replay in the data directory (JSON with shots and calibration)."""
+        listed = []
+        for found in sorted(p for p in _walk(data_dir) if p.suffix == ".json"):
+            try:
+                data = json.loads(found.read_text())
+            except (OSError, ValueError):
+                continue
+            if (
+                isinstance(data, dict)
+                and isinstance(data.get("shots"), list)
+                and isinstance(data.get("calibration"), dict)
+            ):
+                calibration = data["calibration"]
+                listed.append(
+                    {
+                        "file": data_name(data_dir, found),
+                        "shots": len(data["shots"]),
+                        "table": calibration.get("table"),
+                        "fov_deg": calibration.get("assumed_horizontal_fov_deg"),
+                    }
+                )
         return listed
 
     @app.get("/api/calibrations", tags=["files"])
@@ -569,6 +634,8 @@ def create_app(engine: Engine, token: str, jobs: jobs_mod.Jobs | None = None) ->
         """The camera image with the balls and the prediction drawn, as ``pooltrace run``."""
         return mjpeg(lambda snapshot: render_overlay(engine, snapshot), width, fps, frames)
 
+    if app_dir is not None:
+        app.mount("/", StaticFiles(directory=app_dir), name="app")
     return app
 
 
@@ -621,6 +688,21 @@ def _profile_entry(file: str | None, profile: Any) -> dict[str, Any]:
         "rolling_resistance": profile.rolling_resistance,
         "cushion_restitution": profile.cushion_restitution,
     }
+
+
+def _public_files(app_dir: Path | None) -> Callable[[str], bool]:
+    """Whether a request path is one of the built app's own files (served without the
+    token): ``/`` and files inside ``app_dir``, never the API, streams or schema."""
+
+    def public(path: str) -> bool:
+        if app_dir is None or path.startswith(PROTECTED_PREFIXES):
+            return False
+        if path == "/":
+            return True
+        target = Path(os.path.normpath(app_dir / path.lstrip("/")))
+        return target.is_relative_to(app_dir) and target.is_file()
+
+    return public
 
 
 def _walk(root: Path) -> list[Path]:

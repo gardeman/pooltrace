@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
+import cv2
 import numpy as np
 
 from pooltrace import calibration as calib
@@ -83,6 +84,33 @@ def data_name(data_dir: Path, path: Path) -> str:
 
 def _root(data_dir: Path) -> Path:
     return Path(os.path.normpath(data_dir.absolute()))
+
+
+CAMERA_INDEXES = range(10)
+"""Webcam indexes ``GET /api/cameras`` tries (ADR-0013)."""
+
+
+def probe_camera(index: int) -> tuple[int, int] | None:
+    """The frame size of webcam ``index`` if it opens and delivers a frame, else None."""
+    capture = cv2.VideoCapture(index)
+    try:
+        if not capture.isOpened():
+            return None
+        ok, frame = capture.read()
+        return (int(frame.shape[1]), int(frame.shape[0])) if ok else None
+    finally:
+        capture.release()
+
+
+def list_cameras(in_use: int | None) -> list[dict[str, Any]]:
+    """Every webcam that opens, and the one the engine reads, without opening it twice."""
+    found: list[dict[str, Any]] = []
+    for index in CAMERA_INDEXES:
+        if index == in_use:
+            found.append({"index": index, "in_use": True, "size": None})
+        elif (size := probe_camera(index)) is not None:
+            found.append({"index": index, "in_use": False, "size": list(size)})
+    return found
 
 
 def load_table_profile(path: Path | None, table: TableSize) -> TableProfile:
@@ -174,6 +202,8 @@ class Engine:
         self.data_dir = data_dir
         self.source = source
         self.settings = (settings or Settings()).checked()
+        self.settings_version = 0
+        """Goes up with every settings change; sent with every state message (ADR-0013)."""
         self.calibration: calib.Calibration | None = None
         self.calibration_file: str | None = None
         self.drift = ""
@@ -278,6 +308,7 @@ class Engine:
         if rebuild and self.calibration is not None:
             self._pipeline = self._build(self.calibration, new)
         self.settings = new
+        self.settings_version += 1
         if self._pipeline is not None and isinstance(self._pipeline.predictor, PhysicalPredictor):
             self._pipeline.predictor.settings = new.shot
         return new
@@ -423,8 +454,10 @@ class Engine:
         published = time.monotonic()
         number = (self._latest.frame + 1) if self._latest is not None else 0
         snapshot = Snapshot(
-            number, captured, published, captured_epoch, frame, table, view, overlay
-        )
+            number, captured, published, captured_epoch, frame, table, view, overlay,
+            settings={**asdict(self.settings), "shot": self.settings.shot.describe()},
+            settings_version=self.settings_version,
+        )  # fmt: skip
         with self._published:
             self._latest = snapshot
             self._published.notify_all()
