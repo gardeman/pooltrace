@@ -442,7 +442,8 @@ def _compare_shot(
     until = shot.contact_s or end
     tracked = [p for _, p in _cue_track(records, cue_id, shot.stroke_s, until)]
     path_error = float(np.mean([_distance_to_polyline(p, path) for p in tracked]))
-    return PhysicalScore(shot, speed, path_error, _stop_error(shot, records, prediction, cue_id))
+    stop_error, note = _stop_error(shot, records, prediction, cue_id)
+    return PhysicalScore(shot, speed, path_error, stop_error, note)
 
 
 def _cue_track(
@@ -458,17 +459,22 @@ def _cue_track(
 
 def _stop_error(
     shot: ShotLabel, records: list[FrameRecord], prediction: ShotPrediction, cue_id: int
-) -> float | None:
-    """Predicted against actual resting place of the cue ball (the next settled table)."""
+) -> tuple[float | None, str]:
+    """Predicted against actual resting place of the cue ball (the next settled table),
+    or why they cannot be compared."""
     predicted = next(
         (e.position_mm for e in prediction.events if e.ball == cue_id and e.kind is EventKind.STOP),
         None,
     )
+    if predicted is None:
+        return None, "the prediction pots the cue ball"
     after = [r for r in records if r.time_s > shot.stroke_s + 0.5 and r.settled]
-    actual = next(((p for _, p, is_cue in after[0].settled if is_cue)), None) if after else None
-    if predicted is None or actual is None:
-        return None
-    return float(np.hypot(*(predicted - actual)))
+    if not after:
+        return None, "the clip ends before the table settles"
+    actual = next((p for _, p, is_cue in after[0].settled if is_cue), None)
+    if actual is None:
+        return None, "no cue ball on the table once it settled"
+    return float(np.hypot(*(predicted - actual))), ""
 
 
 def _distance_to_polyline(point: FloatArray, polyline: FloatArray) -> float:
@@ -497,7 +503,7 @@ def format_physics(scores: list[PhysicalScore]) -> str:
             stops.append(score.stop_error_mm)
             parts.append(f"cue-ball stop error {score.stop_error_mm:.0f} mm")
         else:
-            parts.append("no stop to compare (potted or not settled)")
+            parts.append(f"no stop to compare: {score.note}")
         lines.append(label + "; ".join(parts))
 
     def median(values: list[float]) -> str:
