@@ -19,7 +19,7 @@ import json
 import math
 import statistics
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -29,7 +29,9 @@ from pooltrace.aim import ManualAim
 from pooltrace.intrinsics import Intrinsics
 from pooltrace.live import add_shot_overlay, render_live_views
 from pooltrace.outline import detect_playfield
+from pooltrace.physics import EventKind
 from pooltrace.shot import Phase, ShotFollower, shot_overlay
+from pooltrace.simulation import MAX_SPEED_MM_S, MIN_SPEED_MM_S, ShotSettings
 from pooltrace.table import size_by_name
 from pooltrace.tracking import BallFollower
 
@@ -38,7 +40,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pooltrace.calibration import Calibration
+    from pooltrace.physics import ShotPrediction
     from pooltrace.shot import Predictor
+    from pooltrace.simulation import Simulator
     from pooltrace.types import FloatArray, Image
 
 SHOT_MATCH_S = 0.5
@@ -114,6 +118,9 @@ class FrameRecord:
     cue_mm: FloatArray | None = None
     """The tracked cue ball (the snapshot's cue ball id) in this frame, if reported."""
     elevation_deg: float | None = None
+    settled: tuple[tuple[int, FloatArray, bool], ...] = ()
+    """The settled positions the shot phases use (id, position, is cue ball); empty
+    while waiting or during a shot."""
 
 
 def assumed_calibration(frame: Image, fov_deg: float, table: str) -> Calibration:
@@ -191,7 +198,8 @@ def replay(
                 cue_mm=record.cue_mm,
                 elevation_deg=view.cue_aim.elevation_deg,
             )
-        records.append(record)
+        snapshot = tuple((ball.id, ball.position_mm, ball.is_cue) for ball in view.balls)
+        records.append(replace(record, settled=snapshot))
     return records
 
 
@@ -377,3 +385,126 @@ def _totals(totals: _Totals, all_ms: list[float], false_shots: int) -> str:
         f"{count(totals.kept)}, median {median:.0f} ms per frame "
         f"({1000.0 / median if median else 0:.1f} fps)"
     )
+
+
+COMPARE_SPEED_S = 0.25
+"""The cue ball's speed is measured over at most this long after the stroke."""
+MIN_SPEED_POINTS = 2
+
+
+@dataclass(frozen=True)
+class PhysicalScore:
+    """The physical model against one real shot (ADR-0009)."""
+
+    label: ShotLabel
+    speed_mm_s: float | None
+    """The cue ball's measured speed just after the stroke."""
+    path_error_mm: float | None
+    """Mean distance of the tracked cue ball from the predicted path, up to the contact."""
+    stop_error_mm: float | None
+    """Distance between the predicted and the actual resting place of the cue ball."""
+    note: str = ""
+
+
+def compare_physics(
+    clip: str, records: list[FrameRecord], labels: Labels, simulator: Simulator
+) -> list[PhysicalScore]:
+    """Simulate each labelled shot with its measured speed and labelled direction (a
+    centre-ball hit) and compare the cue ball's path and resting place with the tracks."""
+    return [_compare_shot(shot, records, simulator) for shot in labels.shots if shot.clip == clip]
+
+
+def _compare_shot(
+    shot: ShotLabel, records: list[FrameRecord], simulator: Simulator
+) -> PhysicalScore:
+    before = [r for r in records if r.time_s < shot.stroke_s and r.settled]
+    if not before or shot.cue_travel_deg is None:
+        return PhysicalScore(shot, None, None, None, "no settled table or no direction")
+    settled = before[-1].settled
+    cue = next(((i, p) for i, p, is_cue in settled if is_cue), None)
+    if cue is None:
+        return PhysicalScore(shot, None, None, None, "no cue ball before the stroke")
+    cue_id, cue_mm = cue
+    end = min(shot.stroke_s + COMPARE_SPEED_S, shot.contact_s or float("inf"))
+    track = _cue_track(records, cue_id, shot.stroke_s, end)
+    if len(track) < MIN_SPEED_POINTS:
+        return PhysicalScore(shot, None, None, None, "cue ball not tracked after the stroke")
+    times = np.array([t for t, _ in track])
+    distances = np.array([float(np.hypot(*(p - cue_mm))) for _, p in track])
+    speed = float(np.polyfit(times, distances, 1)[0])
+    angle = math.radians(shot.cue_travel_deg)
+    others = {i: p for i, p, is_cue in settled if not is_cue}
+    prediction = simulator.predict(
+        cue_mm, np.array([math.cos(angle), math.sin(angle)]), others,
+        ShotSettings(speed_mm_s=min(max(speed, MIN_SPEED_MM_S), MAX_SPEED_MM_S)), cue_id=cue_id,
+    )  # fmt: skip
+    path = next(p.points_mm for p in prediction.paths if p.is_cue)
+    until = shot.contact_s or end
+    tracked = [p for _, p in _cue_track(records, cue_id, shot.stroke_s, until)]
+    path_error = float(np.mean([_distance_to_polyline(p, path) for p in tracked]))
+    return PhysicalScore(shot, speed, path_error, _stop_error(shot, records, prediction, cue_id))
+
+
+def _cue_track(
+    records: list[FrameRecord], cue_id: int, start: float, end: float
+) -> list[tuple[float, FloatArray]]:
+    """The cue ball's tracked positions from ``start`` to ``end`` seconds, with times."""
+    return [
+        (r.time_s, r.cue_mm)
+        for r in records
+        if start <= r.time_s <= end and r.cue_mm is not None and r.cue_id == cue_id
+    ]
+
+
+def _stop_error(
+    shot: ShotLabel, records: list[FrameRecord], prediction: ShotPrediction, cue_id: int
+) -> float | None:
+    """Predicted against actual resting place of the cue ball (the next settled table)."""
+    predicted = next(
+        (e.position_mm for e in prediction.events if e.ball == cue_id and e.kind is EventKind.STOP),
+        None,
+    )
+    after = [r for r in records if r.time_s > shot.stroke_s + 0.5 and r.settled]
+    actual = next(((p for _, p, is_cue in after[0].settled if is_cue)), None) if after else None
+    if predicted is None or actual is None:
+        return None
+    return float(np.hypot(*(predicted - actual)))
+
+
+def _distance_to_polyline(point: FloatArray, polyline: FloatArray) -> float:
+    starts, ends = polyline[:-1], polyline[1:]
+    along = ends - starts
+    lengths = np.maximum(np.einsum("ij,ij->i", along, along), 1e-9)
+    share = np.clip(np.einsum("ij,ij->i", point - starts, along) / lengths, 0.0, 1.0)
+    nearest = starts + share[:, None] * along
+    return float(np.min(np.hypot(*(nearest - point).T)))
+
+
+def format_physics(scores: list[PhysicalScore]) -> str:
+    """A plain-text report of the physical comparison."""
+    lines = ["physical model (measured speed, labelled direction, centre-ball hit):"]
+    paths, stops = [], []
+    for score in scores:
+        label = f"  {score.label.clip} stroke {score.label.stroke_s:.2f} s: "
+        if score.speed_mm_s is None:
+            lines.append(label + score.note)
+            continue
+        parts = [f"speed {score.speed_mm_s / 1000:.2f} m/s"]
+        if score.path_error_mm is not None:
+            paths.append(score.path_error_mm)
+            parts.append(f"path error {score.path_error_mm:.0f} mm")
+        if score.stop_error_mm is not None:
+            stops.append(score.stop_error_mm)
+            parts.append(f"cue-ball stop error {score.stop_error_mm:.0f} mm")
+        else:
+            parts.append("no stop to compare (potted or not settled)")
+        lines.append(label + "; ".join(parts))
+
+    def median(values: list[float]) -> str:
+        return f"{statistics.median(values):.0f} mm" if values else "n/a"
+
+    lines.append(
+        f"physical total: {len(paths)} shots with a measured speed, median path error "
+        f"{median(paths)}, median cue-ball stop error {median(stops)} over {len(stops)} shots"
+    )
+    return "\n".join(lines)

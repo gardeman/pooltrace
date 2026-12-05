@@ -359,6 +359,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     labels = replay_mod.load_labels(Path(args.labels))
     scores = []
     predictor: Predictor | None = None
+    physical: list[replay_mod.PhysicalScore] = []
     for clip in args.clips:
         with Camera(clip) as camera:
             first = camera.read()
@@ -378,8 +379,14 @@ def cmd_replay(args: argparse.Namespace) -> int:
                 predictor=predictor,
             )
         scores.append(replay_mod.score_clip(Path(clip).name, records, labels))
+        if isinstance(predictor, PhysicalPredictor):
+            physical += replay_mod.compare_physics(
+                Path(clip).name, records, labels, predictor.simulator
+            )
         log.info("replayed %s (%d frames)", clip, len(records))
     sys.stdout.write(replay_mod.format_report(scores) + "\n")
+    if physical:
+        sys.stdout.write(replay_mod.format_physics(physical) + "\n")
     return 0
 
 
