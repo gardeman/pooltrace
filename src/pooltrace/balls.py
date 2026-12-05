@@ -193,6 +193,11 @@ class BallDetector:
         )
         return np.asarray(~inside, dtype=bool)
 
+    @property
+    def off_bed(self) -> NDArray[np.bool_]:
+        """View pixels whose ray meets the cloth outside the playfield."""
+        return self._off_bed
+
     def ball_plane_view(self, frame: Image) -> Image:
         """The frame warped onto the ball-centre plane (x right, y down, ``px_per_mm``)."""
         warped = cv2.warpPerspective(frame, self.frame_to_view, self.view_size)
@@ -229,9 +234,12 @@ class BallDetector:
 
     def detect(self, frame: Image) -> list[Ball]:
         """All balls on the playfield in one camera frame."""
-        view = self.ball_plane_view(frame)
+        return self.detect_view(self.ball_plane_view(frame), frame.shape[:2])
+
+    def detect_view(self, view: Image, frame_shape: tuple[int, ...]) -> list[Ball]:
+        """All balls in a ball-plane view of a frame of the given shape."""
         valid = cv2.warpPerspective(
-            np.full(frame.shape[:2], 255, dtype=np.uint8), self.frame_to_view, self.view_size
+            np.full(frame_shape[:2], 255, dtype=np.uint8), self.frame_to_view, self.view_size
         )
         # Parts of the table the camera does not see are unknown, not cloth.
         in_frame = cv2.erode(np.asarray(valid, dtype=np.uint8), np.ones((3, 3), np.uint8)) > 0

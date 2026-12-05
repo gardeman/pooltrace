@@ -19,6 +19,7 @@ from pooltrace.aim import cue_ball
 from pooltrace.cue import DEFAULT_ELEVATION_DEG, AimSmoother, CueDetector
 from pooltrace.overlay import ShotOverlay, describe
 from pooltrace.physics import predict_shot
+from pooltrace.table import BALL_RADIUS_MM
 
 if TYPE_CHECKING:
     from pooltrace.aim import ManualAim
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
 
 MOVED_MM = 20.0
 """A ball seen this far from its settled position means a shot is in progress."""
+SWAP_MM = BALL_RADIUS_MM
+"""A "moved" ball this close to another ball's settled spot has swapped IDs with it."""
 CUE_BALL_UNSEEN_FRAMES = 3
 """Frames in a row without the cue ball that mean it has been struck."""
 
@@ -88,13 +91,15 @@ class ShotFollower:
     def _shot_started(self, state: TableState) -> bool:
         assert self._snapshot is not None  # noqa: S101 - checked by the caller
         settled = {ball.id: ball.position_mm for ball in self._snapshot}
-        if any(
-            ball.visible
-            and ball.id in settled
-            and float(np.hypot(*(ball.position_mm - settled[ball.id]))) > MOVED_MM
-            for ball in state.balls
-        ):
-            return True
+        for ball in state.balls:
+            if not (ball.visible and ball.id in settled):
+                continue
+            if float(np.hypot(*(ball.position_mm - settled[ball.id]))) <= MOVED_MM:
+                continue
+            # A ball seen on another ball's settled spot is an ID swap, not a movement.
+            others = [spot for other, spot in settled.items() if other != ball.id]
+            if all(float(np.hypot(*(spot - ball.position_mm))) > SWAP_MM for spot in others):
+                return True
         cue = cue_ball(self._snapshot)
         if cue is not None:
             seen = any(ball.id == cue.id and ball.visible for ball in state.balls)
