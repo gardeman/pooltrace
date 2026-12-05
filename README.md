@@ -5,9 +5,9 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M3 (cue detection).** The live feed, table calibration,
-ball detection and tracking, cue detection and shot prediction work; robustness and
-accuracy measurement (M4) come next.
+Status: **prototype, milestone M4 (robustness).** The live feed, table calibration,
+ball detection and tracking, cue detection and shot prediction work, and recorded
+clips can be scored with `pooltrace replay`; the physical model (M5) comes next.
 
 ## Usage
 
@@ -66,6 +66,19 @@ OpenCV can write it:
 uv run pooltrace record clips/shot1.mp4
 # Or record while watching the live view.
 uv run pooltrace run --record clips/shot2.mp4
+```
+
+Score recorded clips: `pooltrace replay` runs the live pipeline over each clip (without
+windows) and, for each labelled shot, reports when the shot phase started against the
+stroke, the cue's aim against where the cue ball went, the predicted first contact and
+object-ball direction, whether the cue ball's track survived to the contact, any shot
+phase with no stroke, and the time per frame. Without `--calibration` it calibrates
+from each clip's first frame with the labels' assumed field of view. The labels format
+and how the labels for `clips/m1` were measured are in `tests/data/m1-shots.json`; see
+[ADR-0008](doc/adr/0008-m4-robustness-measurement-and-speed-design.md).
+
+```sh
+uv run pooltrace replay clips/m1/*.mp4 --labels tests/data/m1-shots.json
 ```
 
 ## Scope
