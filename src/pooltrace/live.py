@@ -11,12 +11,20 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from pooltrace.overlay import (
+    camera_projection,
+    describe,
+    draw_aim_point,
+    draw_prediction,
+    top_down_projection,
+)
 from pooltrace.pose import table_to_image
 from pooltrace.table import BALL_RADIUS_MM
 from pooltrace.warp import top_down
 
 if TYPE_CHECKING:
     from pooltrace.calibration import Calibration
+    from pooltrace.physics import ShotPrediction
     from pooltrace.tracking import TableState
     from pooltrace.types import FloatArray, Image
 
@@ -29,6 +37,7 @@ MAGENTA = (255, 0, 255)
 CUE_COLOUR = WHITE
 BALL_COLOUR = MAGENTA
 """Object balls are ringed in magenta, which no ball or cloth colour comes close to."""
+AIM_HELP = "drag to aim; , . turn 0.1 deg; < > 1 deg; c clears"
 SETTLED_TEXT = "settled"
 MOVING_TEXT = "moving"
 
@@ -131,3 +140,32 @@ def render_live_views(
     if state is not None:
         top_down_view = draw_balls_top_down(top_down_view, state, px_per_mm)
     return camera_view, top_down_view
+
+
+def footer(frame: Image, text: str, colour: tuple[int, int, int] = YELLOW) -> Image:
+    """A copy of the frame with a line of text in the bottom-left corner."""
+    shown = frame.copy()
+    position = (10, shown.shape[0] - 15)
+    cv2.putText(shown, text, position, cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
+    return shown
+
+
+def add_shot_overlay(
+    views: tuple[Image, Image],
+    calibration: Calibration,
+    prediction: ShotPrediction | None,
+    aim_mm: FloatArray | None,
+    px_per_mm: float = TOP_DOWN_PX_PER_MM,
+) -> tuple[Image, Image]:
+    """The camera and top-down views with the aim point, the prediction and its summary."""
+    camera_view, top_down_view = views
+    projections = (camera_projection(calibration), top_down_projection(px_per_mm))
+    shown = []
+    for view, project in zip((camera_view, top_down_view), projections, strict=True):
+        if prediction is not None:
+            view = draw_prediction(view, prediction, calibration.table, project)  # noqa: PLW2901 - each step returns a copy
+        if aim_mm is not None:
+            view = draw_aim_point(view, aim_mm, project)  # noqa: PLW2901 - each step returns a copy
+        shown.append(view)
+    text = describe(prediction) if prediction is not None else AIM_HELP
+    return footer(shown[0], text, WHITE), shown[1]

@@ -163,8 +163,9 @@ cyan, the ghost ball as a ring, pots in green and misses in red, and uncertain e
 
 ### Consequences
 
-* Good, because the prediction is exact geometry, deterministic and fast (well under a
-  millisecond for a full table), and every rule can be tested on constructed shots.
+* Good, because the prediction is exact geometry, deterministic and fast (about 0.3 ms
+  per ray cast and 3 ms with the confidence for a full table, against 130–300 ms for
+  detection), and every rule can be tested on constructed shots.
 * Good, because the confidence tells the user which predictions survive the target aim
   error, without any speed or spin model.
 * Good, because M3 replaces only the aim source and M5 only the physics; the overlay
@@ -248,7 +249,7 @@ cyan, the ghost ball as a ring, pots in green and misses in red, and uncertain e
 #### Agreement across aims within ±1°
 
 * Good, because it is tied to the aim error target and needs no model of the player.
-* Bad, because it costs nine extra ray casts per frame, though they are cheap.
+* Bad, because it costs nine extra ray casts per frame (about 3 ms in all).
 
 #### A fixed decay per event
 

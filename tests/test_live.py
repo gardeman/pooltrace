@@ -1,4 +1,4 @@
-"""Frame capture and the live view (M0 claim C10, M1 claim C7).
+"""Frame capture and the live view (M0 claim C10, M1 claim C7, M2 manual aim).
 
 Synthetic video files stand in for the webcam.
 """
@@ -12,8 +12,15 @@ import numpy as np
 import pytest
 
 from pooltrace import calibration as calib
+from pooltrace.aim import ManualAim, predict_for_state
 from pooltrace.capture import Camera, CameraError
-from pooltrace.live import BALL_COLOUR, CUE_COLOUR, TOP_DOWN_PX_PER_MM, render_live_views
+from pooltrace.live import (
+    BALL_COLOUR,
+    CUE_COLOUR,
+    TOP_DOWN_PX_PER_MM,
+    add_shot_overlay,
+    render_live_views,
+)
 from pooltrace.outline import detect_playfield
 from pooltrace.pose import table_to_image
 from pooltrace.table import STANDARD_SIZES
@@ -163,3 +170,27 @@ def test_the_live_view_shows_tracked_balls_and_the_settled_state(
     assert magenta.sum() > 20
     plain, _ = render_live_views(frames[-1], calibration)
     assert not np.array_equal(plain[:40, :300], camera_view[:40, :300])  # state caption
+
+
+def test_a_manual_aim_on_the_settled_clip_predicts_and_draws_the_shot(
+    ball_clip: tuple[Path, calib.Calibration, np.ndarray],
+) -> None:
+    path, calibration, balls = ball_clip
+    follower = BallFollower(calibration)
+    with Camera(str(path)) as camera:
+        frames = list(camera.frames())
+    for index, frame in enumerate(frames):
+        state = follower.update(frame, index / BALL_CLIP_FPS)
+    aim = ManualAim()
+    aim.press(balls[1])  # the cue ball is at balls[0]
+
+    prediction = predict_for_state(state, aim, calibration.table)
+
+    assert prediction is not None
+    assert prediction.object_ball is not None
+    struck = next(b for b in state.balls if b.id == prediction.object_ball)
+    assert np.hypot(*(struck.position_mm - balls[1])) < 10.0
+    plain = render_live_views(frames[-1], calibration, state=state)
+    shown = add_shot_overlay(plain, calibration, prediction, aim.target_mm)
+    assert not np.array_equal(shown[0], plain[0])
+    assert not np.array_equal(shown[1], plain[1])
