@@ -150,6 +150,10 @@ details.
   checked by the build but not hosted.
 * Neutral, because the guide pages repeat parts of the README in more depth; the README
   stays the short overview.
+* Neutral, because MkDocs Material announces its end of life on 5 May 2027, with
+  critical fixes until then. Its maintained successor, Zensical, from the same team,
+  reads the same `mkdocs.yml` and Markdown. Moving to it later changes the build
+  command, not the pages.
 
 ### Confirmation
 
@@ -190,7 +194,8 @@ details.
 #### MkDocs Material
 
 * Good, because it is Markdown, has little configuration and good search.
-* Bad, because generated Python API reference would need a plugin (not needed now).
+* Bad, because generated Python API reference would need a plugin (not needed now), and
+  it reaches end of life in May 2027 (its successor reads the same configuration).
 
 #### Sphinx
 

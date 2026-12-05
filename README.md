@@ -5,6 +5,9 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
+**Documentation:** <https://gardeman.github.io/pooltrace/>: getting started, usage,
+server mode, the CLI and HTTP API references, and the architecture decisions.
+
 Status: **prototype, milestone M7 (server mode).** The live feed, table calibration,
 ball detection and tracking, cue detection and shot prediction with a physics engine
 (speed and spin set by the user) work, recorded clips can be scored with
@@ -320,6 +323,24 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
   visible.
 - Record a set of test clips (various shots, lighting) early, so development can
   happen away from the table.
+
+## Documentation
+
+The documentation site is built with [MkDocs Material](https://squidfunk.github.io/mkdocs-material/)
+from [`doc/`](doc/) and published from `main` to
+<https://gardeman.github.io/pooltrace/>
+([ADR-0012](doc/adr/0012-documentation-site-and-community-standards.md)). The CLI and
+HTTP API references are generated from the code:
+
+```sh
+uv run python scripts/gen_reference.py   # regenerate doc/reference/ after changing commands or routes
+uv run mkdocs serve                      # preview the site at http://127.0.0.1:8000
+```
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md) and
+the [security policy](SECURITY.md). pooltrace is [MIT licensed](LICENSE).
 
 ## Decisions
 
