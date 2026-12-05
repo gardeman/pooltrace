@@ -5,11 +5,12 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M6 (table profiles).** The live feed, table calibration,
+Status: **prototype, milestone M7 (server mode).** The live feed, table calibration,
 ball detection and tracking, cue detection and shot prediction with a physics engine
 (speed and spin set by the user) work, recorded clips can be scored with
-`pooltrace replay`, and a table's cloth and cushions are measured from clips into a
-table profile. All README milestones are implemented.
+`pooltrace replay`, a table's cloth and cushions are measured from clips into a
+table profile, and `pooltrace serve` runs it all headless behind an API for a browser
+app. The browser app itself is next (M8).
 
 ## What it looks like
 
@@ -139,6 +140,43 @@ uv run pooltrace measure-table clips/m1/*.mp4 --out m1-table.toml
 With the physical model it also simulates each labelled shot with the cue ball's
 measured speed and reports how far the real cue ball strayed from the predicted path
 and where it stopped compared with the prediction.
+
+## Server mode
+
+`pooltrace serve` runs everything above headless and serves it to browsers on the local
+network, for example a phone or tablet at the table
+([ADR-0011](doc/adr/0011-m7-server-mode-design.md)). It reads the webcam (or `--video`
+with a clip, `--loop` to repeat it) and the calibration, clips and profiles in a data
+directory, and prints an access token and the page's address:
+
+```sh
+uv run pooltrace serve                      # the webcam, files in the current directory
+uv run pooltrace serve --video clips/m1/shot3.mp4 --loop --data-dir .
+# pooltrace serve: camera 0, data directory /home/you/pool
+# access token: 3q2...
+#   http://192.168.1.20:8000/?token=3q2...
+```
+
+Open that address for the test page: the live video with the balls and the predicted
+shot drawn over it; click to aim. Every request needs the token, as `?token=` or as
+`Authorization: Bearer`; set your own with `--token` or `POOLTRACE_TOKEN` so a bookmark
+keeps working. The API is described at `/docs` (OpenAPI):
+
+- `GET /api/status`, `GET`/`PUT /api/settings` (model, profile, cue elevation, speed
+  and spin), `PUT /api/source` (webcam or clip), `PUT`/`DELETE /api/aim`;
+- `POST`/`DELETE /api/recording`, `GET /api/clips`, `/api/profiles`,
+  `/api/calibrations`;
+- step-by-step calibration under `/api/setup/camera` and `/api/setup/table`, and
+  `PUT /api/calibration` to switch calibrations;
+- `POST /api/jobs/replay` and `/api/jobs/measure-table`, polled at `/api/jobs/{id}`;
+- the live state as JSON at `ws://.../ws/state`, in table millimetres with frame
+  numbers and capture times; `GET /api/calibration/projection` maps it into the image;
+- MJPEG video at `/stream/raw.mjpg` and `/stream/overlay.mjpg` (`width` and `fps`
+  query parameters for smaller streams).
+
+Files are named relative to the data directory and cannot point outside it; link a
+folder in (for example `clips/`) to use files kept elsewhere. `/api/status` reports the
+time per frame and the latency from capture to published state.
 
 ## Scope
 
@@ -271,6 +309,10 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
 6. **M5 – Physical model:** pooltool, speed/spin controls.
 7. **M6 – Table profiles:** a table's size, pockets, cushions, cloth and cushion bounce
    in a profile file, measured from recorded clips with `pooltrace measure-table`.
+8. **M7 – Server mode:** `pooltrace serve` runs headless and serves a REST API, the
+   live state over a WebSocket and MJPEG video on the local network, behind a token.
+9. **M8 – Web UI:** a browser app in `web/` of this repo, built only against the M7
+   API: setup, play and review on a laptop, phone or tablet.
 
 ## Open questions
 

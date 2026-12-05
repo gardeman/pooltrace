@@ -10,7 +10,8 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
 - **Status:** prototype; milestones M0 (capture and calibrate), M1 (balls), M2
   (physics and overlay with manual aim), M3 (cue detection), M4 (robustness), M5
-  (physical model) and M6 (table profiles) are implemented in `src/pooltrace/`.
+  (physical model), M6 (table profiles) and M7 (server mode) are implemented in
+  `src/pooltrace/`; M8 (a web UI in `web/`) is next.
   Document new commands here.
 - **Python 3.13:** pooltool (the physics engine) supports Python up to 3.13 and, on
   Linux, a panda3d build from panda3d's own archive, configured as a uv index in
@@ -41,6 +42,13 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   and `measure` fits the rolling resistance and cushion restitution from tracked clips
   for `pooltrace measure-table`, see
   [ADR-0010](doc/adr/0010-m6-table-profiles-design.md).
+  `pooltrace serve` is a second shell beside the OpenCV one: `engine` runs the pipeline
+  in its own thread and publishes `state.Snapshot`s, `server` is the FastAPI app (REST,
+  WebSocket, MJPEG, token guard, test page in `static/`), `setup` holds the
+  step-by-step calibration and `jobs` runs `replay` and `measure-table` with progress
+  (the commands use the same functions), see
+  [ADR-0011](doc/adr/0011-m7-server-mode-design.md). Test the server headless with
+  FastAPI's test client on synthetic clips (`tests/test_server.py`).
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what
@@ -94,6 +102,7 @@ dependencies, locked in `uv.lock`.
 | Type check                            | `uv run mypy`                                                |
 | Run the tests                         | `uv run pytest`                                              |
 | Run the app                           | `uv run pooltrace --help`                                    |
+| Serve the API on a clip               | `uv run pooltrace serve --video clips/m1/shot3.mp4 --loop`   |
 | Add a dev tool                        | `uv add --dev <package>`                                     |
 | Accept a false-positive secret        | `uv run detect-secrets scan --baseline .secrets.baseline`    |
 
