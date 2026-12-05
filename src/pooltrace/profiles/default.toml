@@ -1,0 +1,30 @@
+# pooltrace table profile (ADR-0010). Lengths in millimetres.
+# The default: the 7 ft table of the test clips. Rolling resistance and cushion
+# restitution were measured on those clips in M5 (ADR-0009); the pocket and cushion
+# geometry are pooltool's defaults for a 7 ft table.
+name = "default 7ft"
+length_mm = 1980.0
+width_mm = 990.0
+
+[cloth]
+# Rolling resistance: deceleration of a rolling ball / g.
+rolling_resistance = 0.0087
+
+[cushions]
+# Restitution as pooltool uses it; width and height of the cushion nose.
+restitution = 0.65
+width_mm = 50.8
+height_mm = 36.576
+
+[pockets]
+# Pocket mouths as in pooltool's table specification.
+corner_width_mm = 118.0
+corner_angle_deg = 5.3
+corner_depth_mm = 41.7
+corner_radius_mm = 62.0
+corner_jaw_radius_mm = 20.95
+side_width_mm = 137.0
+side_angle_deg = 7.14
+side_depth_mm = 68.5
+side_radius_mm = 64.5
+side_jaw_radius_mm = 7.95

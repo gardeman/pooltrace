@@ -5,10 +5,11 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M5 (physical model).** The live feed, table calibration,
+Status: **prototype, milestone M6 (table profiles).** The live feed, table calibration,
 ball detection and tracking, cue detection and shot prediction with a physics engine
-(speed and spin set by the user) work, and recorded clips can be scored with
-`pooltrace replay`. All README milestones are implemented.
+(speed and spin set by the user) work, recorded clips can be scored with
+`pooltrace replay`, and a table's cloth and cushions are measured from clips into a
+table profile. All README milestones are implemented.
 
 ## What it looks like
 
@@ -84,6 +85,24 @@ uses the earlier geometric model instead (directions only). See
 [ADR-0009](doc/adr/0009-m5-physical-model-design.md) and, for the geometric model,
 [ADR-0006](doc/adr/0006-m2-shot-prediction-and-manual-aim-design.md).
 
+How the table plays comes from a table profile: a TOML file with the playfield size, the
+pocket and cushion geometry, the cloth's rolling resistance and the cushions'
+restitution, see [ADR-0010](doc/adr/0010-m6-table-profiles-design.md). Without
+`--profile` the shipped one is used
+([`src/pooltrace/profiles/default.toml`](src/pooltrace/profiles/default.toml), the 7 ft
+table of the test clips). For another table, copy it, set the size and pocket sizes, and
+measure the cloth and cushions from clips of balls rolling to a stop and bouncing off
+cushions; every roll and bounce is listed, and the new profile is written with the two
+measured values:
+
+```sh
+uv run pooltrace measure-table clips/table/*.mp4 --calibration calibration.json --out club.toml
+uv run pooltrace run --profile club.toml
+```
+
+A profile for another size of table than the calibrated one is refused. Measuring
+searches every frame for balls, so it takes several minutes per minute of video.
+
 Use `--camera N` before the command to pick another webcam, for example
 `uv run pooltrace --camera 1 run`.
 `uv run pooltrace run --video clip.mp4` plays a recorded clip instead of the webcam, and
@@ -113,6 +132,8 @@ and how the labels for `clips/m1` were measured are in `tests/data/m1-shots.json
 
 ```sh
 uv run pooltrace replay clips/m1/*.mp4 --labels tests/data/m1-shots.json
+# The clips' table, measured again (prints every roll and bounce).
+uv run pooltrace measure-table clips/m1/*.mp4 --out m1-table.toml
 ```
 
 With the physical model it also simulates each labelled shot with the cue ball's
@@ -248,6 +269,8 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
 4. **M3 – Cue detection:** replace mouse aim with the detected cue.
 5. **M4 – Robustness:** recorded test clips, accuracy measurement, tuning.
 6. **M5 – Physical model:** pooltool, speed/spin controls.
+7. **M6 – Table profiles:** a table's size, pockets, cushions, cloth and cushion bounce
+   in a profile file, measured from recorded clips with `pooltrace measure-table`.
 
 ## Open questions
 

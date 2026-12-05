@@ -7,6 +7,7 @@ import pytest
 
 from pooltrace.aim import ManualAim
 from pooltrace.physics import EventKind, ShotPrediction, predict_shot
+from pooltrace.profile import default_profile
 from pooltrace.shot import Phase, ShotView, shot_overlay
 from pooltrace.simulation import (
     PhysicalPredictor,
@@ -26,7 +27,7 @@ CUE = 0
 
 @pytest.fixture(scope="module")
 def simulator() -> Simulator:
-    simulator = Simulator(TABLE)
+    simulator = Simulator(default_profile())
     simulator.warm_up()
     return simulator
 

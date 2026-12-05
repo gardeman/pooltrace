@@ -9,8 +9,9 @@ here.
 pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
 
 - **Status:** prototype; milestones M0 (capture and calibrate), M1 (balls), M2
-  (physics and overlay with manual aim), M3 (cue detection), M4 (robustness) and M5
-  (physical model) are implemented in `src/pooltrace/`. Document new commands here.
+  (physics and overlay with manual aim), M3 (cue detection), M4 (robustness), M5
+  (physical model) and M6 (table profiles) are implemented in `src/pooltrace/`.
+  Document new commands here.
 - **Python 3.13:** pooltool (the physics engine) supports Python up to 3.13 and, on
   Linux, a panda3d build from panda3d's own archive, configured as a uv index in
   `pyproject.toml` ([ADR-0009](doc/adr/0009-m5-physical-model-design.md)). Do not move
@@ -35,7 +36,11 @@ pooltrace: live shot prediction for pool from a fixed, angled ceiling webcam.
   tests/data/m1-shots.json` (the clips are local, not in git). Shots are simulated with
   pooltool in `simulation` (`Simulator`, `PhysicalPredictor`) behind the same
   `ShotPrediction` value; `physics` keeps the geometric model, used for the aim
-  confidence and by `--model geometric`.
+  confidence and by `--model geometric`. The table it simulates is a `TableProfile`
+  (`profile`, a TOML file; the default ships as `src/pooltrace/profiles/default.toml`),
+  and `measure` fits the rolling resistance and cushion restitution from tracked clips
+  for `pooltrace measure-table`, see
+  [ADR-0010](doc/adr/0010-m6-table-profiles-design.md).
   Keep GUI code in the shell and test new algorithms on synthetic renders
   (`tests/synthetic.py`), since agents and CI have no camera or display. Real frames
   from the table live in `tests/data/` (`tests/test_real_frames.py`); they catch what

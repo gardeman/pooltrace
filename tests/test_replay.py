@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from pooltrace import calibration as calib
+from pooltrace.profile import default_profile
 from pooltrace.replay import (
     FrameRecord,
     Labels,
@@ -23,7 +24,7 @@ from pooltrace.replay import (
 )
 from pooltrace.shot import Phase
 from pooltrace.simulation import ShotSettings, Simulator
-from pooltrace.table import STANDARD_SIZES, size_by_name
+from pooltrace.table import STANDARD_SIZES
 from tests.synthetic import (
     CUE_STYLE,
     OBJECT_STYLES,
@@ -188,7 +189,7 @@ def test_the_pipeline_is_replayed_on_rendered_frames() -> None:
 
 
 def test_the_physical_model_is_compared_with_a_tracked_shot() -> None:
-    simulator = Simulator(size_by_name("7ft"))
+    simulator = Simulator(default_profile())
     cue, ball = np.array([500.0, 495.0]), np.array([1000.0, 495.0])
     settings = ShotSettings(1500.0)
     expected = simulator.predict(cue, ball - cue, {1: ball}, settings, cue_id=0)

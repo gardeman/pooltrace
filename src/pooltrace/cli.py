@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from pooltrace import calibration as calib
+from pooltrace import measure as measure_mod
 from pooltrace import replay as replay_mod
 from pooltrace.aim import ManualAim, cue_ball
 from pooltrace.ballsize import cue_ball_diameter_px
@@ -36,6 +37,13 @@ from pooltrace.live import (
 from pooltrace.manual import CornerPicker
 from pooltrace.outline import detect_playfield
 from pooltrace.pose import homography, orient_corners, table_point_at_height
+from pooltrace.profile import (
+    ProfileError,
+    default_profile,
+    load_profile,
+    save_profile,
+    size_mismatch,
+)
 from pooltrace.shot import GeometricPredictor, Predictor, ShotFollower, shot_overlay
 from pooltrace.simulation import PhysicalPredictor, Simulator
 from pooltrace.table import (
@@ -51,6 +59,7 @@ from pooltrace.warp import top_down
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pooltrace.profile import TableProfile
     from pooltrace.types import FloatArray, Image
 
 log = logging.getLogger("pooltrace")
@@ -59,6 +68,8 @@ KEY_ENTER = (13, 10)
 KEY_ESCAPE = 27
 KEY_SPACE = 32
 WAIT_MS = 30
+MEASURE_FOV_DEG = 70.0
+"""The assumed field of view of the test clips' camera (as in tests/data/m1-shots.json)."""
 RECORD_WAIT_MS = 1
 """Recording waits as little as possible for keys, so no camera frames are dropped."""
 SIZE_KEYS = {ord(size.name[0]): size for size in STANDARD_SIZES}
@@ -252,7 +263,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 else (
                     BallFollower(calibration),
                     ShotFollower(calibration, args.cue_elevation),
-                    _predictor(calibration.table, args.model),
+                    _predictor(calibration.table, args.model, args.profile),
                 )
             )
             _run_live(camera, calibration, recorder, followers, timed=live)
@@ -327,14 +338,29 @@ def _on_key(
     return False
 
 
-def _predictor(table: TableSize, model: str) -> Predictor:
-    """The shot model: pooltool (ADR-0009), warmed up, or the geometric one (ADR-0006)."""
+def _predictor(table: TableSize, model: str, profile_path: str | None) -> Predictor:
+    """The shot model: pooltool on a table profile (ADR-0009, ADR-0010), warmed up, or the
+    geometric one (ADR-0006)."""
     if model == "geometric":
         return GeometricPredictor(table)
+    profile = _profile(profile_path, table)
     log.info("warming up the physics (about 20 s the first time after installing)")
-    simulator = Simulator(table)
+    simulator = Simulator(profile)
     log.info("physics ready in %.1f s", simulator.warm_up())
     return PhysicalPredictor(simulator)
+
+
+def _profile(path: str | None, table: TableSize) -> TableProfile:
+    """The table profile to play on, refused when it describes another size of table."""
+    profile = default_profile() if path is None else load_profile(Path(path))
+    problem = size_mismatch(profile, table)
+    if problem is not None:
+        raise ProfileError(problem)
+    log.info(
+        "table profile '%s' (%s): rolling resistance %g, cushion restitution %g",
+        profile.name, path or "default", profile.rolling_resistance, profile.cushion_restitution,
+    )  # fmt: skip
+    return profile
 
 
 def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibration) -> None:
@@ -370,7 +396,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
                 calibration = replay_mod.assumed_calibration(first, fov, labels.table)
             frames = itertools.chain([first], camera.frames())
             if predictor is None:
-                predictor = _predictor(calibration.table, args.model)
+                predictor = _predictor(calibration.table, args.model, args.profile)
             records = replay_mod.replay(
                 frames,
                 calibration,
@@ -387,6 +413,36 @@ def cmd_replay(args: argparse.Namespace) -> int:
     sys.stdout.write(replay_mod.format_report(scores) + "\n")
     if physical:
         sys.stdout.write(replay_mod.format_physics(physical) + "\n")
+    return 0
+
+
+# pooltrace measure-table
+
+
+def cmd_measure_table(args: argparse.Namespace) -> int:
+    base = default_profile() if args.profile is None else load_profile(Path(args.profile))
+    histories: dict[str, measure_mod.Histories] = {}
+    table = base.table_size
+    for clip in args.clips:
+        with Camera(clip) as camera:
+            first = camera.read()
+            if args.calibration:
+                calibration = calib.load_calibration(Path(args.calibration))
+            else:
+                calibration = replay_mod.assumed_calibration(first, args.fov, args.table)
+            problem = size_mismatch(base, calibration.table)
+            if problem is not None:
+                raise ProfileError(problem)
+            table = calibration.table
+            log.info("searching every frame of %s for balls (this takes a while)", clip)
+            frames = itertools.chain([first], camera.frames())
+            histories[Path(clip).name] = measure_mod.detect_clip(frames, calibration, camera.fps)
+    log.info("fitting the cushion restitution by replaying each bounce in pooltool")
+    measurement = measure_mod.measure(histories, table, base)
+    sys.stdout.write(measure_mod.format_measurement(measurement) + "\n")
+    profile = measure_mod.measured_profile(base, measurement, args.name or Path(args.out).stem)
+    save_profile(profile, Path(args.out))
+    log.info("wrote table profile '%s' to %s", profile.name, args.out)
     return 0
 
 
@@ -449,6 +505,11 @@ def _add_model_argument(command: argparse.ArgumentParser) -> None:
         default="physical",
         help="shot model: pooltool physics (default) or the geometric v1 model",
     )
+    _add_profile_argument(command, "table profile for the physics (default: the shipped 7 ft)")
+
+
+def _add_profile_argument(command: argparse.ArgumentParser, text: str) -> None:
+    command.add_argument("--profile", metavar="PATH", help=text)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -501,6 +562,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_model_argument(replay_cmd)
     replay_cmd.set_defaults(handler=cmd_replay)
+
+    measure_cmd = commands.add_parser(
+        "measure-table",
+        help="measure the cloth's rolling resistance and the cushions' bounce from clips",
+    )
+    measure_cmd.add_argument(
+        "clips", nargs="+", help="recorded clips of balls rolling and bouncing"
+    )
+    measure_cmd.add_argument("--out", required=True, help="table profile to write (TOML)")
+    measure_cmd.add_argument("--name", help="the new profile's name (default: from --out)")
+    _add_profile_argument(
+        measure_cmd, "profile to start from: size, pockets and cushions (default: the shipped one)"
+    )
+    measure_cmd.add_argument(
+        "--calibration", help="calibration file (default: from each clip's first frame)"
+    )
+    measure_cmd.add_argument(
+        "--fov",
+        type=float,
+        default=MEASURE_FOV_DEG,
+        help=f"assumed field of view without a calibration (default {MEASURE_FOV_DEG:g})",
+    )
+    measure_cmd.add_argument(
+        "--table",
+        choices=[size.name for size in STANDARD_SIZES],
+        default="7ft",
+        help="table size without a calibration file (default 7ft)",
+    )
+    measure_cmd.set_defaults(handler=cmd_measure_table)
 
     record = commands.add_parser("record", help="record a raw clip and stills from the webcam")
     record.add_argument("out", help="clip to write (.mp4 or .avi); stills are saved next to it")
