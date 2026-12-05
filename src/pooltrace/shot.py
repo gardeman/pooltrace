@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -22,9 +22,12 @@ from pooltrace.physics import predict_shot
 from pooltrace.table import BALL_RADIUS_MM
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pooltrace.aim import ManualAim
     from pooltrace.calibration import Calibration
     from pooltrace.cue import CueAim
+    from pooltrace.physics import ShotPrediction
     from pooltrace.table import TableSize
     from pooltrace.tracking import TableState, TrackedBall
     from pooltrace.types import FloatArray, Image
@@ -111,8 +114,46 @@ AIM_HELP = "drag to aim; , . turn 0.1 deg; < > 1 deg; c clears"
 PHASE_TEXT = {Phase.WAITING: "waiting for the balls to settle", Phase.SHOT: "shot in progress"}
 
 
-def shot_overlay(view: ShotView, manual: ManualAim, table: TableSize) -> ShotOverlay:
+class Predictor(Protocol):
+    """Predicts a shot: the geometric model (ADR-0006) or the physical one (ADR-0009)."""
+
+    def __call__(
+        self,
+        cue_mm: FloatArray,
+        direction: FloatArray,
+        balls: Mapping[int, FloatArray],
+        cue_id: int,
+    ) -> ShotPrediction: ...
+
+    def describe(self) -> str:
+        """The shot settings it assumes, for the summary line ("" if none)."""
+        ...
+
+
+@dataclass(frozen=True)
+class GeometricPredictor:
+    """The geometric model of ADR-0006: directions only, no speed or spin."""
+
+    table: TableSize
+
+    def __call__(
+        self,
+        cue_mm: FloatArray,
+        direction: FloatArray,
+        balls: Mapping[int, FloatArray],
+        cue_id: int,
+    ) -> ShotPrediction:
+        return predict_shot(self.table, cue_mm, direction, balls, cue_id=cue_id)
+
+    def describe(self) -> str:
+        return ""
+
+
+def shot_overlay(
+    view: ShotView, manual: ManualAim, table: TableSize, predictor: Predictor | None = None
+) -> ShotOverlay:
     """What to draw for this frame: the prediction from the cue's or the mouse's aim."""
+    predict = predictor or GeometricPredictor(table)
     if view.phase in PHASE_TEXT:
         return ShotOverlay(text=PHASE_TEXT[view.phase])
     cue = cue_ball(view.balls)
@@ -127,10 +168,11 @@ def shot_overlay(view: ShotView, manual: ManualAim, table: TableSize) -> ShotOve
     if direction is None:
         return ShotOverlay(text=AIM_HELP, aim_mm=manual.target_mm)
     others = {ball.id: ball.position_mm for ball in view.balls if ball.id != cue.id}
-    prediction = predict_shot(table, cue.position_mm, direction, others, cue_id=cue.id)
+    prediction = predict(cue.position_mm, direction, others, cue.id)
     sighting = view.cue_aim.sighting if view.cue_aim is not None else None
+    settings = predict.describe()
     return ShotOverlay(
-        text=f"{source}: {describe(prediction)}",
+        text=f"{source}: {describe(prediction)}" + (f" [{settings}]" if settings else ""),
         prediction=prediction,
         aim_mm=None if sighting is not None else manual.target_mm,
         cue_line_px=(sighting.tip_px, sighting.end_px) if sighting is not None else None,

@@ -97,8 +97,9 @@ def draw_prediction(
 ) -> Image:
     """A copy of the view with the prediction's paths, ghost balls, pots and misses.
 
-    The cue ball's path is white and object balls' paths cyan; a ring marks each
-    contact's ghost ball, a disc a pot (green) and a cross a miss (red). Events that do
+    The cue ball's path is white and object balls' paths cyan; a thin ring marks each
+    contact's ghost ball, a thick ring where a ball stops (physical model), a disc a pot
+    (green) and a cross a miss (red). Events that do
     not survive aim errors of a degree are orange.
     """
     shown = view.copy()
@@ -120,6 +121,9 @@ def draw_prediction(
             ends = project(corners, BALL_RADIUS_MM)
             _polyline(shown, ends[:2], MISS_COLOUR, closed=False, thickness=3)
             _polyline(shown, ends[2:], MISS_COLOUR, closed=False, thickness=3)
+        elif event.kind is EventKind.STOP:  # where the ball comes to rest
+            ring = project(_circle(event.position_mm, BALL_RADIUS_MM), BALL_RADIUS_MM)
+            _polyline(shown, ring, _event_colour(event, colour), closed=True, thickness=2)
         else:  # a cushion
             mark = project(_circle(event.position_mm, MARK_MM / 2, 12), BALL_RADIUS_MM)
             cv2.fillPoly(shown, [_pixels(mark)], _event_colour(event, colour), cv2.LINE_AA)

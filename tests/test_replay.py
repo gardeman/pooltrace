@@ -13,6 +13,8 @@ from pooltrace.replay import (
     FrameRecord,
     Labels,
     ShotLabel,
+    compare_physics,
+    format_physics,
     format_report,
     load_labels,
     replay,
@@ -20,7 +22,8 @@ from pooltrace.replay import (
     shot_starts,
 )
 from pooltrace.shot import Phase
-from pooltrace.table import STANDARD_SIZES
+from pooltrace.simulation import ShotSettings, Simulator
+from pooltrace.table import STANDARD_SIZES, size_by_name
 from tests.synthetic import (
     CUE_STYLE,
     OBJECT_STYLES,
@@ -182,3 +185,42 @@ def test_the_pipeline_is_replayed_on_rendered_frames() -> None:
     assert score.shots[0].aim_error_deg is not None
     assert abs(score.shots[0].aim_error_deg) < 0.5
     assert score.shots[0].contact_correct
+
+
+def test_the_physical_model_is_compared_with_a_tracked_shot() -> None:
+    simulator = Simulator(size_by_name("7ft"))
+    cue, ball = np.array([500.0, 495.0]), np.array([1000.0, 495.0])
+    settings = ShotSettings(1500.0)
+    expected = simulator.predict(cue, ball - cue, {1: ball}, settings, cue_id=0)
+    stop = next(e.position_mm for e in expected.events if e.ball == 0 and e.kind.value == "stop")
+    before = ((0, cue, True), (1, ball, False))
+    after = ((0, stop + np.array([30.0, 40.0]), True), (1, np.array([1700.0, 495.0]), False))
+    records = [FrameRecord(i / 10, Phase.IDLE, 0.04, cue_id=0, cue_mm=cue, settled=before)
+               for i in range(10)]  # fmt: skip
+    for i in range(10, 14):  # rolling at 1.5 m/s along +x until the contact
+        moved = cue + np.array([1500.0 * (i / 10 - 1.0), 0.0])
+        records.append(FrameRecord(i / 10, Phase.SHOT, 0.04, cue_id=0, cue_mm=moved))
+    for i in range(14, 17):  # the object ball runs on along the line
+        seen = ((1, ball + np.array([300.0 * (i - 13), 2.0])),)
+        records.append(FrameRecord(i / 10, Phase.SHOT, 0.04, cue_id=0, seen=seen))
+    records += [FrameRecord(i / 10, Phase.IDLE, 0.04, cue_id=0, cue_mm=after[0][1], settled=after)
+                for i in range(30, 35)]  # fmt: skip
+    shot = replace(BASE, stroke_s=1.0, cue_ball_mm=cue, cue_travel_deg=0.0,
+                   first_contact_mm=ball, contact_s=1.3)  # fmt: skip
+
+    scores = compare_physics(CLIP, records, Labels([shot], [], 70.0, "7ft"), simulator)
+
+    assert len(scores) == 1
+    score = scores[0]
+    assert score.speed_mm_s == pytest.approx(1500.0, rel=0.01)
+    assert score.path_error_mm is not None
+    assert score.path_error_mm < 1.0
+    assert score.stop_error_mm == pytest.approx(50.0, abs=2.0)
+    object_stop = next(
+        e.position_mm for e in expected.events if e.ball == 1 and e.kind.value == "stop"
+    )
+    assert score.object_path_error_mm == pytest.approx(2.0, abs=0.5)
+    assert score.object_stop_error_mm == pytest.approx(abs(1700.0 - object_stop[0]), abs=1.0)
+    report = format_physics(scores)
+    assert "cue-ball stop error 50 mm" in report
+    assert "first object ball: path error 2 mm" in report

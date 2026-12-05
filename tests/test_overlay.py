@@ -21,7 +21,8 @@ from pooltrace.overlay import (
     draw_prediction,
     top_down_projection,
 )
-from pooltrace.physics import predict_shot
+from pooltrace.physics import EventKind, predict_shot
+from pooltrace.simulation import ShotSettings, Simulator
 from pooltrace.table import BALL_RADIUS_MM, STANDARD_SIZES
 from tests.synthetic import angled_camera, hd_intrinsics, render_table
 
@@ -141,3 +142,18 @@ def test_the_shot_overlay_adds_the_aim_point_and_summary_to_both_views(
     assert not np.array_equal(camera_view[height - 40 :], plain[0][height - 40 :])
     assert not np.array_equal(camera_view[height - 40 :], help_only[height - 40 :])
     assert not np.array_equal(top_down_view, plain[1])
+
+
+def test_a_physical_prediction_rings_where_each_ball_stops(
+    scene: tuple[Image, calib.Calibration],
+) -> None:
+    simulator = Simulator(SIZE)
+    prediction = simulator.predict(
+        np.array([500.0, 495.0]), np.array([1.0, 0.0]), {1: np.array([1000.0, 495.0])},
+        ShotSettings(1200.0),
+    )  # fmt: skip
+    stop = next(e for e in prediction.events if e.kind is EventKind.STOP and e.ball == 1)
+    ring = stop.position_mm + np.array([[BALL_RADIUS_MM, 0.0]])
+
+    for view, project in zip(views(scene, prediction), projections(scene), strict=True):
+        assert near(view, project(ring, BALL_RADIUS_MM)[0], OBJECT_PATH_COLOUR, radius=3) > 0

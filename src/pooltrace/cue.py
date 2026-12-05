@@ -234,7 +234,8 @@ class CueDetector:
 
 
 def _radii(window: _Window) -> FloatArray:
-    return np.arange(SEARCH_START * window.radius, SEARCH_END * window.radius, 1.0)
+    radii = np.arange(SEARCH_START * window.radius, SEARCH_END * window.radius, 1.0)
+    return np.asarray(radii, dtype=np.float64)
 
 
 def _shaft_mask(window: _Window, centres: FloatArray, across: FloatArray) -> FloatArray:
@@ -271,9 +272,12 @@ def _search(window: _Window) -> tuple[FloatArray, int] | None:
     ray at full resolution.
     """
     radii = _radii(window)
-    _, coarse = _shaft_along(window, np.arange(0.0, 360.0, COARSE_STEP_DEG), radii[::2])
+    coarse_angles = np.arange(0.0, 360.0, COARSE_STEP_DEG, dtype=np.float64)
+    _, coarse = _shaft_along(window, coarse_angles, radii[::2])
     best_coarse = float(np.argmax(coarse.mean(axis=1))) * COARSE_STEP_DEG
-    fine_angles = best_coarse + np.arange(-FINE_SPAN_DEG, FINE_SPAN_DEG + 1e-9, FINE_STEP_DEG)
+    fine_angles = best_coarse + np.arange(
+        -FINE_SPAN_DEG, FINE_SPAN_DEG + 1e-9, FINE_STEP_DEG, dtype=np.float64
+    )
     rays, shaft = _shaft_along(window, fine_angles, radii)
     share = shaft.mean(axis=1)
     best = int(np.argmax(share))
