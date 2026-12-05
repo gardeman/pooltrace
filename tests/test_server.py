@@ -1,0 +1,411 @@
+"""``pooltrace serve`` headless: the API, the live state, the video streams and access
+control, on synthetic clips (ADR-0011)."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from pooltrace import calibration as calib
+from pooltrace.engine import Engine, Settings, Source
+from pooltrace.overlay import camera_projection
+from pooltrace.profile import default_profile, save_profile
+from pooltrace.server import create_app
+from pooltrace.table import BALL_RADIUS_MM, STANDARD_SIZES
+from tests.synthetic import render_checkerboard_views, true_intrinsics
+from tests.test_balls import scene
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+TOKEN = "test-token"  # noqa: S105 - a test token
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+FPS = 30.0
+PATTERN = (9, 6)
+SQUARE_MM = 25.0
+JPEG_START = b"\xff\xd8"
+TABLE_FRAMES = 90
+
+
+def write_clip(path: Path, frames: list[np.ndarray], repeat: int = 1) -> None:
+    height, width = frames[0].shape[:2]
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter.fourcc(*"MJPG"), FPS, (width, height))
+    for frame in frames:
+        for _ in range(repeat):
+            writer.write(frame)
+    writer.release()
+
+
+@pytest.fixture(scope="module")
+def data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A data directory with a table clip, its calibration, a checkerboard clip, a profile
+    for another table and shot labels."""
+    root = tmp_path_factory.mktemp("serve")
+    (root / "clips").mkdir()
+    (root / "profiles").mkdir()
+    _, calibration, _, frame = scene(STANDARD_SIZES[0], 1700.0, 400.0)
+    write_clip(root / "clips" / "table.avi", [frame], repeat=TABLE_FRAMES)
+    calib.save_calibration(calibration, root / "calibration.json")
+    calib.save_intrinsics(calibration.intrinsics, root / "intrinsics.json")
+    boards = render_checkerboard_views(true_intrinsics(), PATTERN, SQUARE_MM, count=8)
+    write_clip(root / "clips" / "board.avi", boards, repeat=6)
+    nine = default_profile().with_values(name="club 9ft", length_mm=2540.0, width_mm=1270.0)
+    save_profile(nine, root / "profiles" / "club-9ft.toml")
+    labels = {"calibration": {"assumed_horizontal_fov_deg": 70.0, "table": "7ft"}, "shots": []}
+    (root / "labels.json").write_text(json.dumps(labels))
+    return root
+
+
+def running(engine: Engine) -> Iterator[TestClient]:
+    engine.start()
+    try:
+        with TestClient(create_app(engine, TOKEN)) as client:
+            yield client
+    finally:
+        engine.stop()
+
+
+@pytest.fixture(scope="module")
+def client(data_dir: Path) -> Iterator[TestClient]:
+    """A server playing the table clip in a loop with its calibration."""
+    engine = Engine(data_dir, Source(video="clips/table.avi", loop=True), "calibration.json")
+    yield from running(engine)
+
+
+@pytest.fixture
+def board_client(data_dir: Path) -> Iterator[TestClient]:
+    """A server playing the checkerboard clip, not yet calibrated."""
+    engine = Engine(data_dir, Source(video="clips/board.avi", loop=True), None,
+                    Settings(model="geometric"))  # fmt: skip
+    yield from running(engine)
+
+
+def states(client: TestClient, count: int) -> list[dict[str, Any]]:
+    with client.websocket_connect(f"/ws/state?token={TOKEN}&frames={count}") as socket:
+        return [socket.receive_json() for _ in range(count)]
+
+
+def jpegs(body: bytes) -> list[np.ndarray]:
+    images: list[np.ndarray] = []
+    for part in body.split(b"--frame")[1:]:
+        jpeg = part[part.index(JPEG_START) :].rstrip(b"\r\n")
+        image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        assert image is not None
+        images.append(np.asarray(image))
+    return images
+
+
+def wait_until(check: Any, timeout: float = 20.0) -> Any:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.1)
+    pytest.fail("timed out")
+
+
+# Access.
+
+
+def test_every_route_refuses_a_request_without_the_token(client: TestClient) -> None:
+    schema = client.get("/openapi.json", headers=AUTH).json()
+    requests = [("get", "/"), ("get", "/openapi.json"), ("get", "/docs")]
+    requests += [(method, path) for path, item in schema["paths"].items() for method in item]
+
+    for method, path in requests:
+        concrete = path.replace("{job_id}", "x")
+        assert client.request(method, concrete).status_code == 401, (method, path)
+        assert client.request(method, concrete + "?token=wrong").status_code == 401
+        assert (
+            client.request(method, concrete, headers={"Authorization": "Bearer wrong"}).status_code
+            == 401
+        )
+    assert len(requests) > 25
+
+
+def test_the_websocket_and_video_streams_refuse_a_missing_token(client: TestClient) -> None:
+    for url in ("/ws/state", "/ws/state?token=wrong"):
+        with pytest.raises(WebSocketDisconnect) as refused, client.websocket_connect(url):
+            pass
+        assert refused.value.code == 1008
+    for stream in ("/stream/raw.mjpg?frames=1", "/stream/overlay.mjpg?frames=1"):
+        assert client.get(stream).status_code == 401
+        assert client.get(stream + f"&token={TOKEN}").status_code == 200
+
+
+def test_the_token_works_as_a_header_or_in_the_query(client: TestClient) -> None:
+    assert client.get("/api/status", headers=AUTH).status_code == 200
+    assert client.get(f"/api/status?token={TOKEN}").status_code == 200
+
+
+# REST.
+
+
+def test_the_schema_lists_the_api(client: TestClient) -> None:
+    paths = client.get("/openapi.json", headers=AUTH).json()["paths"]
+
+    for expected in ("/api/status", "/api/settings", "/api/source", "/api/aim", "/api/recording",
+                     "/api/clips", "/api/profiles", "/api/calibrations", "/api/calibration",
+                     "/api/calibration/projection", "/api/setup/camera", "/api/setup/camera/grab",
+                     "/api/setup/camera/finish", "/api/setup/table/detect",
+                     "/api/setup/table/accept", "/api/jobs/replay", "/api/jobs/measure-table",
+                     "/api/jobs/{job_id}", "/stream/raw.mjpg", "/stream/overlay.mjpg"):  # fmt: skip
+        assert expected in paths
+
+
+def test_status_reports_the_source_calibration_and_timing(client: TestClient) -> None:
+    states(client, 3)
+    status = client.get("/api/status", headers=AUTH).json()
+
+    assert status["state"] == "running"
+    assert status["source"] == {"camera": None, "video": "clips/table.avi", "loop": True}
+    assert status["calibrated"]
+    assert status["table"] == "7ft"
+    assert status["image_size"] == [1920, 1080]
+    assert status["timing"]["frames"] >= 3
+    assert status["timing"]["frame_ms_median"] > 0
+    assert status["timing"]["latency_ms_median"] >= status["timing"]["frame_ms_median"]
+
+
+def test_settings_change_the_shot_and_bad_ones_are_refused(client: TestClient) -> None:
+    shot = {"speed_mm_s": 2500.0, "follow": 0.3, "side": -0.2}
+    changed = client.put("/api/settings", headers=AUTH, json=shot).json()
+
+    assert (changed["speed_mm_s"], changed["follow"], changed["side"]) == (2500.0, 0.3, -0.2)
+    assert (
+        client.get("/api/status", headers=AUTH).json()["shot_settings"]
+        == "2.50 m/s, follow 0.3, left 0.2"
+    )
+    assert client.put("/api/settings", headers=AUTH, json={"speed_mm_s": 99999}).status_code == 400
+    assert client.put("/api/settings", headers=AUTH, json={"model": "magic"}).status_code == 400
+    refused = client.put("/api/settings", headers=AUTH, json={"profile": "profiles/club-9ft.toml"})
+    assert refused.status_code == 400
+    assert "2540 x 1270 mm" in refused.json()["detail"]
+    assert client.get("/api/settings", headers=AUTH).json()["profile"] is None
+    client.put(
+        "/api/settings", headers=AUTH, json={"speed_mm_s": 1500.0, "follow": 0.0, "side": 0.0}
+    )
+
+
+def test_an_aim_through_the_api_gives_a_prediction(client: TestClient) -> None:
+    balls = wait_until(lambda: next((s["balls"] for s in states(client, 3)
+                                     if any(b["cue"] for b in s["balls"])), None))  # fmt: skip
+    cue = next(ball for ball in balls if ball["cue"])
+    other = next(ball for ball in balls if not ball["cue"])
+
+    assert (
+        client.put("/api/aim", headers=AUTH, json={"point_mm": other["position_mm"]}).status_code
+        == 200
+    )
+    aimed = wait_until(lambda: next((s for s in states(client, 5) if s["prediction"]), None))
+    client.delete("/api/aim", headers=AUTH)
+    cleared = wait_until(
+        lambda: next((s for s in states(client, 3) if s["aim_point_mm"] is None), None)
+    )
+
+    assert aimed["aim_point_mm"] == pytest.approx(other["position_mm"], abs=0.1)
+    assert aimed["prediction"]["paths"][0]["cue"]
+    assert aimed["prediction"]["paths"][0]["points_mm"][0] == pytest.approx(
+        cue["position_mm"], abs=5.0
+    )
+    assert "mouse aim" in aimed["summary"]
+    assert cleared["prediction"] is None
+
+
+def test_files_in_the_data_directory_are_listed(client: TestClient) -> None:
+    clips = {clip["path"]: clip for clip in client.get("/api/clips", headers=AUTH).json()}
+    profiles = client.get("/api/profiles", headers=AUTH).json()
+    calibrations = {c["file"]: c for c in client.get("/api/calibrations", headers=AUTH).json()}
+
+    assert clips["clips/table.avi"]["frames"] == TABLE_FRAMES
+    assert [p["file"] for p in profiles] == [None, "profiles/club-9ft.toml"]
+    assert profiles[0]["rolling_resistance"] == 0.0087
+    assert calibrations["calibration.json"]["kind"] == "table"
+    assert calibrations["calibration.json"]["in_use"]
+    assert calibrations["intrinsics.json"]["kind"] == "camera"
+
+
+def test_paths_outside_the_data_directory_are_refused(client: TestClient) -> None:
+    for body in ({"name": "../escape.mp4"}, {"name": "/tmp/escape.mp4"}):  # noqa: S108 - must be refused
+        assert client.post("/api/recording", headers=AUTH, json=body).status_code == 400
+    assert client.put("/api/source", headers=AUTH, json={"video": "../x.avi"}).status_code == 400
+    assert (
+        client.put("/api/calibration", headers=AUTH, json={"file": "../c.json"}).status_code == 400
+    )
+
+
+def test_a_recording_writes_the_raw_frames_to_a_clip(client: TestClient, data_dir: Path) -> None:
+    started = client.post("/api/recording", headers=AUTH, json={"name": "clips/rec.avi"}).json()
+    states(client, 10)
+    stopped = client.delete("/api/recording", headers=AUTH).json()
+
+    assert started["path"] == "clips/rec.avi"
+    assert stopped["seconds"] > 0
+    capture = cv2.VideoCapture(str(data_dir / "clips" / "rec.avi"))
+    ok, frame = capture.read()
+    capture.release()
+    assert ok
+    assert frame.shape == (1080, 1920, 3)
+    assert client.delete("/api/recording", headers=AUTH).status_code == 400
+
+
+def test_the_projection_maps_table_mm_to_the_calibrated_image(
+    client: TestClient, data_dir: Path
+) -> None:
+    projection = client.get("/api/calibration/projection", headers=AUTH).json()
+    calibration = calib.load_calibration(data_dir / "calibration.json")
+    points = np.array([[0.0, 0.0], [1980.0, 990.0], [600.0, 300.0]])
+
+    homography = np.array(projection["homography"])
+    mapped = (homography @ np.column_stack([points, np.ones(3)]).T).T
+    expected = camera_projection(calibration)(points, BALL_RADIUS_MM)
+
+    assert projection["image_size"] == [1920, 1080]
+    np.testing.assert_allclose(mapped[:, :2] / mapped[:, 2:], expected, atol=0.5)
+
+
+# Streams and page.
+
+
+def test_live_state_messages_are_numbered_and_in_table_mm(client: TestClient) -> None:
+    wait_until(lambda: any(b["cue"] for b in states(client, 1)[0]["balls"]))
+    messages = states(client, 5)
+
+    frames = [message["frame"] for message in messages]
+    assert frames == sorted(set(frames))
+    for message in messages:
+        assert message["calibrated"]
+        assert message["phase"] in ("idle", "aiming", "shot")
+        assert message["published"] >= message["captured"]
+        assert len(message["balls"]) >= 10
+        for ball in message["balls"]:
+            x, y = ball["position_mm"]
+            assert 0 < x < 1980
+            assert 0 < y < 990
+    assert sum(ball["cue"] for ball in messages[-1]["balls"]) == 1
+
+
+def test_the_video_streams_send_jpeg_frames(client: TestClient) -> None:
+    raw = client.get(f"/stream/raw.mjpg?token={TOKEN}&frames=2")
+    overlay = client.get(f"/stream/overlay.mjpg?token={TOKEN}&frames=2&width=960")
+
+    assert raw.headers["content-type"] == "multipart/x-mixed-replace; boundary=frame"
+    raw_frames, overlay_frames = jpegs(raw.content), jpegs(overlay.content)
+    assert len(raw_frames) == 2
+    assert len(overlay_frames) == 2
+    assert raw_frames[0].shape == (1080, 1920, 3)
+    assert overlay_frames[0].shape == (540, 960, 3)
+    small_raw = cv2.resize(raw_frames[0], (960, 540), interpolation=cv2.INTER_AREA)
+    assert float(np.mean(cv2.absdiff(small_raw, overlay_frames[0]))) > 0.5  # rings drawn
+
+
+def test_the_test_page_is_served(client: TestClient) -> None:
+    page = client.get(f"/?token={TOKEN}")
+
+    assert page.status_code == 200
+    assert "/ws/state" in page.text
+    assert "/stream/raw.mjpg" in page.text
+    assert "/api/calibration/projection" in page.text
+
+
+# Calibration and jobs.
+
+
+def test_the_camera_is_calibrated_step_by_step(board_client: TestClient, data_dir: Path) -> None:
+    assert board_client.post("/api/setup/camera/grab", headers=AUTH).status_code == 409
+    board_client.post(
+        "/api/setup/camera", headers=AUTH, json={"pattern": "9x6", "square_mm": SQUARE_MM}
+    )
+    states(board_client, 1)
+    assert (
+        board_client.post("/api/setup/camera/finish", headers=AUTH).status_code == 400
+    )  # no views
+    views = 0
+    deadline = time.monotonic() + 30.0
+    while views < 6 and time.monotonic() < deadline:
+        grabbed = board_client.post("/api/setup/camera/grab", headers=AUTH).json()
+        views = grabbed["views"]
+        time.sleep(0.25)  # a new view every 0.2 s
+
+    finished = board_client.post(
+        "/api/setup/camera/finish", headers=AUTH, json={"out": "cam.json"}
+    ).json()
+
+    assert finished["file"] == "cam.json"
+    assert finished["fx"] == pytest.approx(true_intrinsics().fx, rel=0.03)
+    assert calib.load_intrinsics(data_dir / "cam.json").image_size == true_intrinsics().image_size
+
+
+def test_the_table_is_calibrated_step_by_step(client: TestClient, data_dir: Path) -> None:
+    proposal = client.post("/api/setup/table/detect", headers=AUTH, json={}).json()
+    accepted = client.post("/api/setup/table/accept", headers=AUTH,
+                           json={"size": "7ft", "out": "new-calibration.json"}).json()  # fmt: skip
+
+    assert proposal["confident"]
+    assert len(proposal["corners_px"]) == 4
+    assert accepted["file"] == "new-calibration.json"
+    assert accepted["table"]["name"] == "7ft"
+    assert (data_dir / "new-calibration.json").exists()
+    assert wait_until(lambda: states(client, 1)[0]["calibrated"])
+    assert (
+        client.put("/api/calibration", headers=AUTH, json={"file": "calibration.json"}).json()[
+            "file"
+        ]
+        == "calibration.json"
+    )
+
+
+def test_measure_table_and_replay_run_as_jobs_with_progress(
+    client: TestClient, data_dir: Path
+) -> None:
+    measure_request = {"clips": ["clips/table.avi"], "out": "profiles/measured.toml",
+                       "calibration": "calibration.json"}  # fmt: skip
+    replay_request = {"clips": ["clips/table.avi"], "labels": "labels.json",
+                      "calibration": "calibration.json", "model": "geometric"}  # fmt: skip
+    measure = client.post("/api/jobs/measure-table", headers=AUTH, json=measure_request).json()
+    replay = client.post("/api/jobs/replay", headers=AUTH, json=replay_request).json()
+
+    def finished(job_id: str) -> dict[str, Any] | None:
+        job: dict[str, Any] = client.get(f"/api/jobs/{job_id}", headers=AUTH).json()
+        return job if job["state"] in ("done", "failed") else None
+
+    done = {
+        job["id"]: wait_until(lambda j=job: finished(j["id"]), 120.0) for job in (measure, replay)
+    }
+    measured, replayed = done[measure["id"]], done[replay["id"]]
+    assert measured["state"] == "done", measured["error"]
+    assert (measured["done"], measured["total"], measured["progress"]) == (
+        TABLE_FRAMES,
+        TABLE_FRAMES,
+        1.0,
+    )
+    assert measured["result"]["profile"] == "profiles/measured.toml"
+    assert "rolling resistance" in measured["report"]
+    assert (data_dir / "profiles" / "measured.toml").exists()
+    assert replayed["state"] == "done", replayed["error"]
+    assert replayed["progress"] == 1.0
+    assert "median" in replayed["report"]
+    assert client.get("/api/jobs/nope", headers=AUTH).status_code == 404
+
+
+def test_a_linked_folder_in_the_data_directory_is_used(tmp_path: Path, data_dir: Path) -> None:
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "clips").symlink_to(data_dir / "clips")
+    engine = Engine(root, Source(video="clips/table.avi"), None, Settings(model="geometric"))
+    engine.data_dir = Path(os.path.relpath(root))  # as given on the command line
+
+    for client in running(engine):
+        listed = [clip["path"] for clip in client.get("/api/clips", headers=AUTH).json()]
+        assert "clips/table.avi" in listed
+        assert states(client, 1)[0]["frame"] >= 0
