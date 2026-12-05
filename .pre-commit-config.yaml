@@ -34,6 +34,8 @@ repos:
         entry: uv run --frozen check-yaml
         language: system
         types: [yaml]
+        # pnpm's lockfile is generated and holds two YAML documents.
+        exclude: '^web/pnpm-lock\.yaml$'
       - id: detect-private-key
         name: detect private keys
         entry: uv run --frozen detect-private-key
@@ -78,7 +80,7 @@ repos:
         name: detect secrets
         entry: uv run --frozen detect-secrets-hook --baseline .secrets.baseline
         language: system
-        exclude: '^(uv\.lock|\.secrets\.baseline)$'
+        exclude: '^(uv\.lock|web/pnpm-lock\.yaml|\.secrets\.baseline)$'
 
       # Dependencies
       - id: uv-lock-check
@@ -127,6 +129,15 @@ repos:
       - id: docs
         name: docs (references in sync, mkdocs build --strict)
         entry: scripts/check-docs.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+
+      # Web app: types, lint, unit and end-to-end tests, build, audit (ADR-0013)
+      - id: web
+        name: web (types, biome, svelte-check, vitest, build, playwright, pnpm audit)
+        entry: scripts/check-web.sh
         language: system
         pass_filenames: false
         always_run: true

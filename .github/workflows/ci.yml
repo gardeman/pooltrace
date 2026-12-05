@@ -32,6 +32,20 @@ jobs:
       - name: Install locked dev dependencies
         run: uv sync --locked
 
+      # The web app's checks (scripts/check-web.sh) need Node, pnpm and a headless browser.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install the web dependencies and the Playwright browser
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web exec playwright install --with-deps chromium
+
       # The manual stage includes every pre-commit and pre-push hook.
       - name: Run all checks
         run: uv run --frozen pre-commit run --all-files --show-diff-on-failure --hook-stage manual
