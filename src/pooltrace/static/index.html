@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pooltrace test page</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #111; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  header { padding: 8px 16px; display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
+  header h1 { font-size: 16px; margin: 0; }
+  #stage { position: relative; width: 100%; max-width: 1280px; margin: 0 auto; }
+  #video, #overlay { display: block; width: 100%; height: auto; }
+  #overlay { position: absolute; inset: 0; cursor: crosshair; }
+  #summary { padding: 8px 16px; font-weight: 600; }
+  .muted { color: #888; }
+</style>
+</head>
+<body>
+<header>
+  <h1>pooltrace</h1>
+  <span id="status" class="muted">connecting...</span>
+  <span class="muted">Click the table to aim; right-click clears the aim.</span>
+</header>
+<div id="stage">
+  <img id="video" alt="camera">
+  <canvas id="overlay"></canvas>
+</div>
+<div id="summary"></div>
+<script>
+"use strict";
+// A minimal client of the pooltrace API (ADR-0011): the raw video, with the live state
+// (table millimetres) drawn over it through the ball-plane homography.
+const token = new URLSearchParams(location.search).get("token") || "";
+const q = (path) => path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+const video = document.getElementById("video");
+const canvas = document.getElementById("overlay");
+const ctx = canvas.getContext("2d");
+const statusEl = document.getElementById("status");
+const summaryEl = document.getElementById("summary");
+let H = null, Hinv = null, imageSize = null, latest = null;
+
+video.src = q("/stream/raw.mjpg");
+
+function apply(m, x, y) {
+  const w = m[2][0] * x + m[2][1] * y + m[2][2];
+  return [(m[0][0] * x + m[0][1] * y + m[0][2]) / w, (m[1][0] * x + m[1][1] * y + m[1][2]) / w];
+}
+function invert(m) {
+  const [a, b, c] = m[0], [d, e, f] = m[1], [g, h, i] = m[2];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  return [[A / det, -(b * i - c * h) / det, (b * f - c * e) / det],
+          [B / det, (a * i - c * g) / det, -(a * f - c * d) / det],
+          [C / det, -(a * h - b * g) / det, (a * e - b * d) / det]];
+}
+async function loadProjection() {
+  const response = await fetch(q("/api/calibration/projection"));
+  if (!response.ok) { H = null; return; }
+  const data = await response.json();
+  H = data.homography; Hinv = invert(H); imageSize = data.image_size;
+}
+function toCanvas(p) {
+  const [x, y] = apply(H, p[0], p[1]);
+  return [x * canvas.width / imageSize[0], y * canvas.height / imageSize[1]];
+}
+function radiusAt(p) {
+  const a = toCanvas(p), b = toCanvas([p[0] + 28.575, p[1]]);
+  return Math.hypot(b[0] - a[0], b[1] - a[1]);
+}
+function draw() {
+  canvas.width = video.clientWidth; canvas.height = video.clientHeight;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!latest || !H) return;
+  const prediction = latest.prediction;
+  if (prediction) {
+    ctx.globalAlpha = prediction.dimmed ? 0.45 : 1;
+    for (const path of prediction.paths) {
+      ctx.strokeStyle = path.cue ? "#fff" : "#0ff"; ctx.lineWidth = 2; ctx.beginPath();
+      path.points_mm.forEach((p, i) => { const [x, y] = toCanvas(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke();
+    }
+    if (prediction.ghost_mm) ring(prediction.ghost_mm, "#fff", 1.5);
+    for (const event of prediction.events) {
+      if (event.kind === "stop") ring(event.position_mm, event.ball === prediction.paths[0]?.ball ? "#fff" : "#0ff", 3);
+      if (event.kind === "pocket") dot(event.position_mm, "#8f8");
+      if (event.kind === "miss") dot(event.position_mm, "#f44");
+    }
+    ctx.globalAlpha = 1;
+  }
+  for (const ball of latest.balls) ring(ball.position_mm, ball.cue ? "#fff" : "#f0f", 2);
+  if (latest.aim_point_mm) dot(latest.aim_point_mm, "#ff0");
+}
+function ring(p, colour, width) {
+  const [x, y] = toCanvas(p);
+  ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.beginPath();
+  ctx.arc(x, y, radiusAt(p), 0, 2 * Math.PI); ctx.stroke();
+}
+function dot(p, colour) {
+  const [x, y] = toCanvas(p);
+  ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI); ctx.fill();
+}
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(scheme + "//" + location.host + q("/ws/state"));
+  socket.onmessage = (message) => {
+    latest = JSON.parse(message.data);
+    statusEl.textContent = `frame ${latest.frame}, ${latest.latency_ms.toFixed(1)} ms capture to state, ` +
+      `${latest.balls.length} balls, ${latest.phase || "not calibrated"}`;
+    summaryEl.textContent = latest.summary || "";
+    requestAnimationFrame(draw);
+  };
+  socket.onclose = () => { statusEl.textContent = "disconnected; retrying..."; setTimeout(connect, 2000); };
+}
+canvas.addEventListener("click", (event) => {
+  if (!Hinv) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = (event.clientX - rect.left) * imageSize[0] / rect.width;
+  const y = (event.clientY - rect.top) * imageSize[1] / rect.height;
+  fetch(q("/api/aim"), { method: "PUT", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify({ point_mm: apply(Hinv, x, y) }) });
+});
+canvas.addEventListener("contextmenu", (event) => {
+  event.preventDefault(); fetch(q("/api/aim"), { method: "DELETE" });
+});
+loadProjection().then(connect);
+setInterval(loadProjection, 10000);
+</script>
+</body>
+</html>

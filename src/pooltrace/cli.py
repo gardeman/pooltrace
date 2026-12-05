@@ -1,4 +1,5 @@
-"""Command-line entry point: ``pooltrace intrinsics | calibrate | run | record`` (ADR-0004).
+"""Command-line entry point: ``pooltrace intrinsics | calibrate | run | record | replay |
+measure-table | serve`` (ADR-0004, ADR-0011).
 
 This is the thin GUI shell around the calibration core: windows and key handling only.
 Frame capture (``capture``) and live-view rendering (``live``) are tested separately.
@@ -7,8 +8,11 @@ Frame capture (``capture``) and live-view rendering (``live``) are tested separa
 from __future__ import annotations
 
 import argparse
+import contextlib
 import itertools
 import logging
+import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -16,15 +20,15 @@ from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
+import uvicorn
 
 from pooltrace import calibration as calib
-from pooltrace import measure as measure_mod
-from pooltrace import replay as replay_mod
+from pooltrace import jobs as jobs_mod
 from pooltrace.aim import ManualAim, cue_ball
-from pooltrace.ballsize import cue_ball_diameter_px
 from pooltrace.capture import Camera, CameraError, Recorder, RecordingError, measure_fps
 from pooltrace.cue import DEFAULT_ELEVATION_DEG
-from pooltrace.intrinsics import MIN_VIEWS, Intrinsics, calibrate, find_board
+from pooltrace.engine import Engine, Settings, Source, load_table_profile, make_predictor
+from pooltrace.intrinsics import MIN_VIEWS, calibrate, find_board
 from pooltrace.live import (
     GREEN,
     RED,
@@ -36,25 +40,16 @@ from pooltrace.live import (
 )
 from pooltrace.manual import CornerPicker
 from pooltrace.outline import detect_playfield
-from pooltrace.pose import homography, orient_corners, table_point_at_height
-from pooltrace.profile import (
-    ProfileError,
-    default_profile,
-    load_profile,
-    save_profile,
-    size_mismatch,
-)
-from pooltrace.shot import GeometricPredictor, Predictor, ShotFollower, shot_overlay
-from pooltrace.simulation import PhysicalPredictor, Simulator
+from pooltrace.pose import table_point_at_height
+from pooltrace.server import create_app, new_token
+from pooltrace.setup import estimate_size
+from pooltrace.shot import Predictor, ShotFollower, shot_overlay
+from pooltrace.simulation import PhysicalPredictor
 from pooltrace.table import (
-    PLAYFIELD_ASPECT,
     STANDARD_SIZES,
     TableSize,
-    playfield_length_mm,
-    snap_table_size,
 )
 from pooltrace.tracking import BallFollower
-from pooltrace.warp import top_down
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -187,20 +182,6 @@ def _find_corners(camera: Camera) -> tuple[FloatArray, calib.CornerSource] | Non
             return None
 
 
-def _estimate_size(frame: Image, corners: FloatArray, intrinsics: Intrinsics) -> TableSize | None:
-    """Snap the table size from the cue ball, measured in a normalised top-down view."""
-    oriented = orient_corners(corners, intrinsics)
-    length_units = 2000.0
-    width_units = length_units / PLAYFIELD_ASPECT
-    view = top_down(
-        frame, homography(oriented, length_units, width_units), (length_units, width_units), 1.0
-    )
-    diameter = cue_ball_diameter_px(view)
-    if diameter is None:
-        return None
-    return snap_table_size(playfield_length_mm(length_units, diameter))
-
-
 def _confirm_size(frame: Image, guess: TableSize | None) -> TableSize | None:
     window = "pooltrace: table size (7/8/9 to change, enter accepts, esc quits)"
     size = guess
@@ -227,7 +208,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
             return 1
         corners, source = found
         frame = camera.read()
-    size = _confirm_size(frame, _estimate_size(frame, corners, intrinsics))
+    size = _confirm_size(frame, estimate_size(frame, corners, intrinsics))
     cv2.destroyAllWindows()
     if size is None:
         log.info("cancelled")
@@ -339,28 +320,13 @@ def _on_key(
 
 
 def _predictor(table: TableSize, model: str, profile_path: str | None) -> Predictor:
-    """The shot model: pooltool on a table profile (ADR-0009, ADR-0010), warmed up, or the
-    geometric one (ADR-0006)."""
-    if model == "geometric":
-        return GeometricPredictor(table)
-    profile = _profile(profile_path, table)
-    log.info("warming up the physics (about 20 s the first time after installing)")
-    simulator = Simulator(profile)
-    log.info("physics ready in %.1f s", simulator.warm_up())
-    return PhysicalPredictor(simulator)
+    """The shot model for ``run`` (see ``engine.make_predictor``)."""
+    return make_predictor(table, model, None if profile_path is None else Path(profile_path))
 
 
 def _profile(path: str | None, table: TableSize) -> TableProfile:
-    """The table profile to play on, refused when it describes another size of table."""
-    profile = default_profile() if path is None else load_profile(Path(path))
-    problem = size_mismatch(profile, table)
-    if problem is not None:
-        raise ProfileError(problem)
-    log.info(
-        "table profile '%s' (%s): rolling resistance %g, cushion restitution %g",
-        profile.name, path or "default", profile.rolling_resistance, profile.cushion_restitution,
-    )  # fmt: skip
-    return profile
+    """The table profile to play on (see ``engine.load_table_profile``)."""
+    return load_table_profile(None if path is None else Path(path), table)
 
 
 def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibration) -> None:
@@ -382,37 +348,15 @@ def _attach_aim(aim: ManualAim, camera_window: str, calibration: calib.Calibrati
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
-    labels = replay_mod.load_labels(Path(args.labels))
-    scores = []
-    predictor: Predictor | None = None
-    physical: list[replay_mod.PhysicalScore] = []
-    for clip in args.clips:
-        with Camera(clip) as camera:
-            first = camera.read()
-            if args.calibration:
-                calibration = calib.load_calibration(Path(args.calibration))
-            else:
-                fov = args.fov if args.fov is not None else labels.assumed_fov_deg
-                calibration = replay_mod.assumed_calibration(first, fov, labels.table)
-            frames = itertools.chain([first], camera.frames())
-            if predictor is None:
-                predictor = _predictor(calibration.table, args.model, args.profile)
-            records = replay_mod.replay(
-                frames,
-                calibration,
-                camera.fps,
-                elevation_deg=args.cue_elevation,
-                predictor=predictor,
-            )
-        scores.append(replay_mod.score_clip(Path(clip).name, records, labels))
-        if isinstance(predictor, PhysicalPredictor):
-            physical += replay_mod.compare_physics(
-                Path(clip).name, records, labels, predictor.simulator
-            )
-        log.info("replayed %s (%d frames)", clip, len(records))
-    sys.stdout.write(replay_mod.format_report(scores) + "\n")
-    if physical:
-        sys.stdout.write(replay_mod.format_physics(physical) + "\n")
+    options = jobs_mod.ReplayOptions(
+        labels=Path(args.labels),
+        elevation_deg=args.cue_elevation,
+        model=args.model,
+        profile=Path(args.profile) if args.profile else None,
+        calibration=Path(args.calibration) if args.calibration else None,
+        fov_deg=args.fov,
+    )
+    sys.stdout.write(jobs_mod.replay_clips([Path(clip) for clip in args.clips], options) + "\n")
     return 0
 
 
@@ -420,29 +364,71 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
 
 def cmd_measure_table(args: argparse.Namespace) -> int:
-    base = default_profile() if args.profile is None else load_profile(Path(args.profile))
-    histories: dict[str, measure_mod.Histories] = {}
-    table = base.table_size
-    for clip in args.clips:
-        with Camera(clip) as camera:
-            first = camera.read()
-            if args.calibration:
-                calibration = calib.load_calibration(Path(args.calibration))
-            else:
-                calibration = replay_mod.assumed_calibration(first, args.fov, args.table)
-            problem = size_mismatch(base, calibration.table)
-            if problem is not None:
-                raise ProfileError(problem)
-            table = calibration.table
-            log.info("searching every frame of %s for balls (this takes a while)", clip)
-            frames = itertools.chain([first], camera.frames())
-            histories[Path(clip).name] = measure_mod.detect_clip(frames, calibration, camera.fps)
-    log.info("fitting the cushion restitution by replaying each bounce in pooltool")
-    measurement = measure_mod.measure(histories, table, base)
-    sys.stdout.write(measure_mod.format_measurement(measurement) + "\n")
-    profile = measure_mod.measured_profile(base, measurement, args.name or Path(args.out).stem)
-    save_profile(profile, Path(args.out))
-    log.info("wrote table profile '%s' to %s", profile.name, args.out)
+    options = jobs_mod.MeasureOptions(
+        out=Path(args.out),
+        fov_deg=args.fov,
+        table=args.table,
+        name=args.name,
+        base=Path(args.profile) if args.profile else None,
+        calibration=Path(args.calibration) if args.calibration else None,
+    )
+    report, _ = jobs_mod.measure_clips([Path(clip) for clip in args.clips], options)
+    sys.stdout.write(report + "\n")
+    return 0
+
+
+# pooltrace serve
+
+
+def _inside(data_dir: Path, name: str | None, what: str) -> str | None:
+    """``name`` as a path inside the data directory: relative names are relative to it,
+    absolute ones must lie in it."""
+    if name is None:
+        return None
+    root = Path(os.path.normpath(data_dir.absolute()))
+    path = Path(os.path.normpath(root / name))
+    if not path.is_relative_to(root):
+        msg = f"the {what} {name} must be inside the data directory {data_dir}"
+        raise ValueError(msg)
+    return path.relative_to(root).as_posix()
+
+
+def _addresses() -> list[str]:
+    """This computer's addresses on the local network, best guess first."""
+    found = []
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))  # TEST-NET: picks the outgoing interface, sends nothing
+        found.append(probe.getsockname()[0])
+    with contextlib.suppress(OSError):
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    return list(dict.fromkeys(a for a in found if not a.startswith("127.")))
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir)
+    video = _inside(data_dir, args.video, "clip")
+    source = Source(camera=None if video else args.camera, video=video, loop=args.loop)
+    settings = Settings(
+        model=args.model,
+        profile=_inside(data_dir, args.profile, "profile"),
+        cue_elevation_deg=args.cue_elevation,
+    )
+    token = args.token or os.environ.get("POOLTRACE_TOKEN") or new_token()
+    engine = Engine(data_dir, source, _inside(data_dir, args.calibration, "calibration"), settings)
+    engine.start()
+    hosts = _addresses() if args.host in ("0.0.0.0", "::") else [args.host]  # noqa: S104 - all interfaces, on purpose
+    sys.stdout.write(
+        f"pooltrace serve: {source.describe()}, data directory {data_dir.absolute()}\n"
+    )
+    sys.stdout.write(f"access token: {token}\n")
+    for host in [*hosts, "127.0.0.1"]:
+        sys.stdout.write(f"  http://{host}:{args.port}/?token={token}\n")
+    sys.stdout.write(f"API schema: http://127.0.0.1:{args.port}/docs?token={token}\n")
+    sys.stdout.flush()
+    try:
+        uvicorn.run(create_app(engine, token), host=args.host, port=args.port, log_level="warning")
+    finally:
+        engine.stop()
     return 0
 
 
@@ -510,6 +496,29 @@ def _add_model_argument(command: argparse.ArgumentParser) -> None:
 
 def _add_profile_argument(command: argparse.ArgumentParser, text: str) -> None:
     command.add_argument("--profile", metavar="PATH", help=text)
+
+
+def _add_serve_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    serve = commands.add_parser(
+        "serve",
+        help="run headless and serve the API, live state and video on the local network",
+    )
+    serve.add_argument(
+        "--data-dir", default=".", help="clips, profiles and calibrations (default .)"
+    )
+    serve.add_argument(
+        "--video", help="play a clip (relative to the data directory) instead of the webcam"
+    )
+    serve.add_argument("--loop", action="store_true", help="play the clip again when it ends")
+    serve.add_argument(
+        "--calibration", default="calibration.json", help="table calibration in the data directory"
+    )
+    serve.add_argument("--host", default="0.0.0.0", help="address to listen on (default: all)")  # noqa: S104 - the local network, by design
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--token", help="access token (default: $POOLTRACE_TOKEN or a new one)")
+    serve.add_argument("--cue-elevation", type=float, default=DEFAULT_ELEVATION_DEG, metavar="DEG")
+    _add_model_argument(serve)
+    serve.set_defaults(handler=cmd_serve)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -591,6 +600,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="table size without a calibration file (default 7ft)",
     )
     measure_cmd.set_defaults(handler=cmd_measure_table)
+
+    _add_serve_parser(commands)
 
     record = commands.add_parser("record", help="record a raw clip and stills from the webcam")
     record.add_argument("out", help="clip to write (.mp4 or .avi); stills are saved next to it")
