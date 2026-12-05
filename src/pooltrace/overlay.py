@@ -8,6 +8,7 @@ balls' real paths; in the top-down view they are scaled to pixels.
 from __future__ import annotations
 
 import itertools
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import cv2
@@ -35,11 +36,29 @@ POT_COLOUR = (128, 255, 128)
 MISS_COLOUR = (0, 0, 255)
 UNCERTAIN_COLOUR = (0, 165, 255)
 AIM_COLOUR = (0, 255, 255)
+CUE_LINE_COLOUR = (0, 255, 255)
+DIM = 0.45
+"""Opacity of a prediction from a cue aim that is not locked yet."""
 UNCERTAIN_BELOW = 0.75
 """Events with a lower confidence are drawn in ``UNCERTAIN_COLOUR``."""
 SAMPLE_MM = 20.0
 POCKET_MARK_MM = 45.0
 MARK_MM = 12.0
+
+
+@dataclass(frozen=True)
+class ShotOverlay:
+    """Everything the screen overlay draws for one frame."""
+
+    text: str
+    """The summary line."""
+    prediction: ShotPrediction | None = None
+    aim_mm: FloatArray | None = None
+    """The mouse aim point, if it is the aim in use or no aim is."""
+    cue_line_px: tuple[FloatArray, FloatArray] | None = None
+    """The detected shaft (tip and far end) in camera pixels."""
+    dimmed: bool = False
+    """Draw the prediction faintly: the cue's aim is not locked yet."""
 
 
 def _densify(points: FloatArray, step_mm: float = SAMPLE_MM) -> FloatArray:
@@ -152,3 +171,15 @@ def describe(prediction: ShotPrediction) -> str:
     if scratch:
         parts.append("cue ball potted")
     return ", ".join(parts)
+
+
+def draw_cue_line(view: Image, tip_px: FloatArray, end_px: FloatArray) -> Image:
+    """A copy of the camera view with the detected shaft marked."""
+    shown = view.copy()
+    _polyline(shown, np.array([tip_px, end_px]), CUE_LINE_COLOUR, closed=False, thickness=1)
+    return shown
+
+
+def blend(base: Image, drawn: Image, opacity: float) -> Image:
+    """``drawn`` over ``base`` at the given opacity."""
+    return np.asarray(cv2.addWeighted(drawn, opacity, base, 1.0 - opacity, 0.0), dtype=np.uint8)

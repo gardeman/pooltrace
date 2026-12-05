@@ -5,9 +5,9 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M2 (physics and overlay with manual aim).** The live
-feed, table calibration, ball detection and tracking, and shot prediction for an aim
-dragged with the mouse work; cue detection comes next.
+Status: **prototype, milestone M3 (cue detection).** The live feed, table calibration,
+ball detection and tracking, cue detection and shot prediction work; robustness and
+accuracy measurement (M4) come next.
 
 ## Usage
 
@@ -32,8 +32,17 @@ uv run pooltrace calibrate
 uv run pooltrace run
 ```
 
-To aim, press and drag the left mouse button in either window: the cue ball is shot
-from its centre through the mouse point. `,` and `.` turn the aim by 0.1°, `<` and `>`
+While a player aims, the cue at the cue ball gives the aim: the detected shaft is
+marked in yellow, and the prediction is drawn faintly until the aim is steady
+("locked"). The cue's elevation cannot be seen from one camera, so it is assumed
+(`--cue-elevation DEG`, default 10°); a wrong elevation turns the aim by up to about a
+degree per degree of error, see
+[ADR-0007](doc/adr/0007-m3-cue-detection-and-aim-design.md). The prediction uses the
+last settled positions, stays up while the player leans over the table, and is hidden
+once a ball moves, until the table has settled again.
+
+Without a cue at the cue ball, aim with the mouse: press and drag the left mouse button
+in either window, and the cue ball is shot from its centre through the mouse point. `,` and `.` turn the aim by 0.1°, `<` and `>`
 by 1°, and `c` clears it. While the table is settled the predicted shot is drawn: the
 cue ball's path in white, the object ball's in cyan, a ring for each ghost ball, a
 light green disc on a pocket for a pot and a red cross for a miss. Events that a 1° aim

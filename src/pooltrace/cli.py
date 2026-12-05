@@ -18,9 +18,10 @@ import cv2
 import numpy as np
 
 from pooltrace import calibration as calib
-from pooltrace.aim import ManualAim, cue_ball, predict_for_state
+from pooltrace.aim import ManualAim, cue_ball
 from pooltrace.ballsize import cue_ball_diameter_px
 from pooltrace.capture import Camera, CameraError, Recorder, RecordingError, measure_fps
+from pooltrace.cue import DEFAULT_ELEVATION_DEG
 from pooltrace.intrinsics import MIN_VIEWS, Intrinsics, calibrate, find_board
 from pooltrace.live import (
     GREEN,
@@ -34,6 +35,7 @@ from pooltrace.live import (
 from pooltrace.manual import CornerPicker
 from pooltrace.outline import detect_playfield
 from pooltrace.pose import homography, orient_corners, table_point_at_height
+from pooltrace.shot import ShotFollower, shot_overlay
 from pooltrace.table import (
     PLAYFIELD_ASPECT,
     STANDARD_SIZES,
@@ -242,8 +244,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         if args.record:
             recorder = Recorder(Path(args.record), _clip_fps(camera) if live else camera.fps)
         try:
-            follower = None if args.no_balls else BallFollower(calibration)
-            _run_live(camera, calibration, recorder, follower, timed=live)
+            followers = (
+                None
+                if args.no_balls
+                else (BallFollower(calibration), ShotFollower(calibration, args.cue_elevation))
+            )
+            _run_live(camera, calibration, recorder, followers, timed=live)
         finally:
             if recorder is not None:
                 recorder.close()
@@ -256,7 +262,7 @@ def _run_live(
     camera: Camera,
     calibration: calib.Calibration,
     recorder: Recorder | None,
-    follower: BallFollower | None,
+    followers: tuple[BallFollower, ShotFollower] | None,
     *,
     timed: bool,
 ) -> None:
@@ -272,7 +278,7 @@ def _run_live(
         else "pooltrace: camera (q quits)"
     )
     aim = ManualAim()
-    if follower is not None:
+    if followers is not None:
         _attach_aim(aim, title, calibration)
     start = time.monotonic()
     for index, frame in enumerate(itertools.chain([first], camera.frames())):
@@ -281,15 +287,18 @@ def _run_live(
             recorder.write(frame, now if timed else None)
         # A clip's frames are timed by their index, so playback speed does not matter.
         timestamp = now - start if timed else index / camera.fps
-        state = follower.update(frame, timestamp) if follower is not None else None
+        state = view = None
+        if followers is not None:
+            state = followers[0].update(frame, timestamp)
+            view = followers[1].update(frame, state, timestamp)
         views = render_live_views(frame, calibration, warning, state=state)
-        if state is not None:
-            prediction = predict_for_state(state, aim, calibration.table)
-            views = add_shot_overlay(views, calibration, prediction, aim.target_mm)
+        if view is not None:
+            overlay = shot_overlay(view, aim, calibration.table)
+            views = add_shot_overlay(views, calibration, overlay)
         cv2.imshow(title, views[0])
         cv2.imshow(TOP_DOWN_WINDOW, views[1])
         key = _key(RECORD_WAIT_MS if recorder else WAIT_MS)
-        cue = cue_ball(state) if state is not None else None
+        cue = cue_ball(view.balls) if view is not None else None
         if aim.handle_key(key, cue.position_mm if cue is not None else None):
             continue
         if key == ord("s") and recorder is not None:
@@ -389,6 +398,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-balls", action="store_true", help="only show the calibrated views (M0), no balls"
     )
     run.add_argument("--record", help="also save the raw frames to this clip (.mp4 or .avi)")
+    run.add_argument(
+        "--cue-elevation",
+        type=float,
+        default=DEFAULT_ELEVATION_DEG,
+        metavar="DEG",
+        help=f"assumed cue elevation above horizontal (default {DEFAULT_ELEVATION_DEG:g})",
+    )
     run.set_defaults(handler=cmd_run)
 
     record = commands.add_parser("record", help="record a raw clip and stills from the webcam")

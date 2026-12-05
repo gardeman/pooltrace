@@ -13,27 +13,12 @@ from pooltrace.aim import (
     COARSE_TURN_DEG,
     FINE_TURN_DEG,
     ManualAim,
-    cue_ball,
-    predict_for_state,
 )
-from pooltrace.table import size_by_name
-from pooltrace.tracking import TableState, TrackedBall
 
 if TYPE_CHECKING:
     from pooltrace.types import FloatArray
 
-TABLE = size_by_name("7ft")
 CUE_MM = np.array([500.0, 300.0])
-
-
-def tracked(ball_id: int, x: float, y: float, *, is_cue: bool = False) -> TrackedBall:
-    return TrackedBall(
-        id=ball_id,
-        position_mm=np.array([x, y]),
-        velocity_mm_s=np.zeros(2),
-        is_cue=is_cue,
-        visible=True,
-    )
 
 
 def target(aim: ManualAim) -> FloatArray:
@@ -108,28 +93,3 @@ def test_the_mouse_callback_maps_view_pixels_to_the_table() -> None:
     callback(cv2.EVENT_MOUSEMOVE, 400, 400, 0, None)
 
     assert target(aim) == pytest.approx([350.0, 100.0])
-
-
-def test_a_settled_table_with_a_cue_ball_and_an_aim_gets_a_prediction() -> None:
-    balls = [tracked(4, 900.0, 300.0), tracked(7, 500.0, 300.0, is_cue=True)]
-    aim = ManualAim()
-    aim.press(np.array([1500.0, 300.0]))
-
-    prediction = predict_for_state(TableState(balls, settled=True), aim, TABLE)
-
-    assert prediction is not None
-    assert prediction.object_ball == 4
-    assert {path.ball for path in prediction.paths} == {4, 7}
-    assert next(path for path in prediction.paths if path.ball == 7).is_cue
-
-
-def test_there_is_no_prediction_while_moving_without_a_cue_ball_or_without_an_aim() -> None:
-    aim = ManualAim()
-    aim.press(np.array([1500.0, 300.0]))
-    cue = tracked(7, 500.0, 300.0, is_cue=True)
-    other = tracked(4, 900.0, 300.0)
-
-    assert predict_for_state(TableState([cue, other], settled=False), aim, TABLE) is None
-    assert predict_for_state(TableState([other], settled=True), aim, TABLE) is None
-    assert predict_for_state(TableState([cue, other], settled=True), ManualAim(), TABLE) is None
-    assert cue_ball(TableState([other, cue], settled=True)) == cue

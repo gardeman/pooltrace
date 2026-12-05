@@ -1,0 +1,148 @@
+{
+ "description": "Real 1920x1080 frames of a player aiming, from clips/m1/, cropped around the cue ball (crop_origin is the crop's top-left in the frame). playfield_corners are detect_playfield's corners on the full frame, so the test can calibrate without the rest of the frame. cue_ball_px: a Hough circle fit around a by-eye point. shaft_centre_px: two points on the shaft's centreline. shaft_method 'edges': the midpoint of the strongest rising and falling edges of a grey profile across the shaft (averaged over 9 px along it) at a by-eye point, checked on a 6x zoom. 'eye-profile' (aim-rail, where the shaft lies over the wooden rail and the floor and the edge method locked onto the floor's edge): the centre of the shaft's bright band read from the same profile and a 4x zoom, uncertain by about a pixel. cue_ball_travel_deg: the direction (table frame, degrees from +x towards +y) the cue ball travelled when the shot was played, from the mean offset of its first 2-4 detections after leaving its spot and before it could reach another ball (spread 1.4-1.6 degrees between detections). The cue detector is never used for labelling.",
+ "table": "7ft",
+ "assumed_horizontal_fov_deg": 70.0,
+ "stills": {
+  "m3-aim-cross.jpg": {
+   "clip": "shot3",
+   "time_s": 12.42,
+   "frame_size": [
+    1920,
+    1080
+   ],
+   "crop_origin": [
+    231,
+    0
+   ],
+   "playfield_corners": [
+    [
+     34.37,
+     137.98
+    ],
+    [
+     1849.64,
+     221.2
+    ],
+    [
+     1615.98,
+     896.43
+    ],
+    [
+     232.58,
+     836.62
+    ]
+   ],
+   "cue_ball_px": [
+    651.5,
+    332.5
+   ],
+   "cue_ball_radius_px": 22.3,
+   "shaft_centre_px": [
+    [
+     499.51,
+     273.42
+    ],
+    [
+     302.81,
+     194.85
+    ]
+   ],
+   "cue_ball_travel_deg": 26.6,
+   "shaft_method": "edges"
+  },
+  "m3-aim-rail.jpg": {
+   "clip": "shot1",
+   "time_s": 2.84,
+   "frame_size": [
+    1920,
+    1080
+   ],
+   "crop_origin": [
+    265,
+    420
+   ],
+   "playfield_corners": [
+    [
+     35.63,
+     140.0
+    ],
+    [
+     1849.91,
+     221.43
+    ],
+    [
+     1616.27,
+     896.91
+    ],
+    [
+     232.71,
+     836.45
+    ]
+   ],
+   "cue_ball_px": [
+    685.5,
+    840.5
+   ],
+   "cue_ball_radius_px": 23.6,
+   "shaft_centre_px": [
+    [
+     599.85,
+     950.53
+    ],
+    [
+     563.96,
+     1000.41
+    ]
+   ],
+   "cue_ball_travel_deg": -55.3,
+   "shaft_method": "eye-profile"
+  },
+  "m3-aim-break.jpg": {
+   "clip": "break",
+   "time_s": 7.08,
+   "frame_size": [
+    1920,
+    1080
+   ],
+   "crop_origin": [
+    263,
+    23
+   ],
+   "playfield_corners": [
+    [
+     35.22,
+     137.6
+    ],
+    [
+     1849.9,
+     222.22
+    ],
+    [
+     1616.14,
+     897.01
+    ],
+    [
+     232.34,
+     836.92
+    ]
+   ],
+   "cue_ball_px": [
+    683.5,
+    443.5
+   ],
+   "cue_ball_radius_px": 21.6,
+   "shaft_centre_px": [
+    [
+     600.17,
+     426.64
+    ],
+    [
+     545.73,
+     415.3
+    ]
+   ],
+   "cue_ball_travel_deg": 13.9,
+   "shaft_method": "edges"
+  }
+ }
+}

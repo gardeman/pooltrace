@@ -35,6 +35,12 @@ CUSHION_UNDERCUT_MM = 15.0
 CUSHION_FACE_SHADE = 0.65
 UNDERCUT_SHADE = 0.45
 """Cloth brightness in the shade under the cushion nose."""
+SHAFT = (150, 195, 230)
+"""BGR of a maple cue shaft."""
+FERRULE = (240, 240, 240)
+CUE_TIP = (170, 110, 60)
+SKIN = (140, 165, 215)
+CUE_SHADOW_SHADE = 0.6
 SUBPIXEL_SHIFT = 4
 SUPERSAMPLE = 4
 """Scenes are drawn this many times larger and averaged down, so edges are anti-aliased
@@ -50,6 +56,42 @@ class BallStyle:
     """BGR."""
     striped: bool = False
     band_angle_deg: float = 30.0
+
+
+@dataclass(frozen=True)
+class CueStick:
+    """A cue aimed at a ball: its axis passes through the ball centre, descending towards
+    it at ``elevation_deg``, with the tip ``gap_mm`` short of the ball."""
+
+    ball_mm: tuple[float, float]
+    aim_deg: float
+    """Horizontal aim direction (from +x towards +y)."""
+    elevation_deg: float = 10.0
+    gap_mm: float = 25.0
+    length_mm: float = 1450.0
+    tip_radius_mm: float = 6.5
+    butt_radius_mm: float = 15.0
+    hand: bool = True
+    """A bridge hand on the cloth under the shaft."""
+    hand_mm: float = 200.0
+    """How far behind the tip the bridge hand is."""
+    shadow: bool = False
+    """A shadow on the cloth, cast by a lamp up and to the side."""
+    shadow_offset: tuple[float, float] = (0.35, 0.25)
+    """Shadow displacement on the cloth per millimetre of height."""
+
+    @property
+    def direction(self) -> FloatArray:
+        angle = math.radians(self.aim_deg)
+        return np.array([math.cos(angle), math.sin(angle)])
+
+    def axis_point(self, back_mm: float) -> FloatArray:
+        """The 3D axis point ``back_mm`` behind the ball centre (up is negative z)."""
+        elevation = math.radians(self.elevation_deg)
+        horizontal = np.array(self.ball_mm) - back_mm * math.cos(elevation) * self.direction
+        return np.array(
+            [horizontal[0], horizontal[1], -BALL_RADIUS_MM - back_mm * math.sin(elevation)]
+        )
 
 
 CUE_STYLE = BallStyle(WHITE)
@@ -264,6 +306,52 @@ def _draw_shadow(
     _fill(canvas, camera.project(footprint), (shade[0], shade[1], shade[2]))
 
 
+def _cue_band(camera: SyntheticCamera, axis: FloatArray, radii: FloatArray) -> FloatArray:
+    """Image silhouette of a tapered cylinder along 3D axis points (a closed polygon)."""
+    centres = camera.project(axis)
+    depth = (camera.rotation @ (axis - camera.centre).T)[2]
+    focal = float(camera.intrinsics.camera_matrix[0, 0])
+    along = np.gradient(centres, axis=0)
+    along /= np.hypot(*along.T)[:, None]
+    normal = np.column_stack([-along[:, 1], along[:, 0]])
+    half = (focal * radii / depth)[:, None]
+    return np.vstack([centres + half * normal, (centres - half * normal)[::-1]])
+
+
+def _draw_cue(
+    canvas: Image, camera: SyntheticCamera, cue: CueStick, cloth: tuple[int, int, int]
+) -> None:
+    start = BALL_RADIUS_MM + cue.gap_mm
+    back = np.linspace(start, start + cue.length_mm, 120)
+    radii = cue.tip_radius_mm + (back - start) / cue.length_mm * (
+        cue.butt_radius_mm - cue.tip_radius_mm
+    )
+    axis = np.array([cue.axis_point(b) for b in back])
+    if cue.shadow:
+        height = -axis[:, 2]
+        ground = axis[:, :2] + height[:, None] * np.array(cue.shadow_offset)
+        shade = tuple(round(channel * CUE_SHADOW_SHADE) for channel in cloth)
+        _fill(canvas, _cue_band(camera, np.column_stack([ground, np.zeros(len(ground))]),
+                                radii * 1.4), (shade[0], shade[1], shade[2]))  # fmt: skip
+    if cue.hand:
+        centre = np.array(cue.ball_mm) - (start + cue.hand_mm) * cue.direction
+        side = np.array([-cue.direction[1], cue.direction[0]])
+        angles = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+        palm = (
+            centre
+            + 55.0 * np.cos(angles)[:, None] * cue.direction
+            + 45.0 * np.sin(angles)[:, None] * side
+            - 30.0 * side
+        )
+        _fill(canvas, camera.project(palm), SKIN)
+    _fill(canvas, _cue_band(camera, axis, radii), SHAFT)
+    for length, colour in ((25.0, FERRULE), (10.0, CUE_TIP)):
+        near = np.linspace(start, start + length, 6)
+        near_axis = np.array([cue.axis_point(b) for b in near])
+        near_radii = np.full(len(near), cue.tip_radius_mm)
+        _fill(canvas, _cue_band(camera, near_axis, near_radii), colour)
+
+
 def _draw_cushions(
     canvas: Image,
     camera: SyntheticCamera,
@@ -329,6 +417,7 @@ def render_table(
     styles: Sequence[BallStyle] | None = None,
     cushions: bool = False,
     cloth: tuple[int, int, int] = CLOTH,
+    cue: CueStick | None = None,
     seed: int = 0,
 ) -> Image:
     """Render the playfield, rails and optional balls (Nx2 table mm) with noise and shading.
@@ -336,6 +425,7 @@ def render_table(
     Balls are drawn with their true perspective outline, a contact shadow and a
     highlight; ``styles`` gives each ball's look (default: all white, like a cue ball).
     With ``cushions``, cloth-covered cushions surround the bed, as on a real table.
+    A ``cue`` is drawn last, above the balls.
     """
     width, height = camera.intrinsics.image_size
     canvas = np.full((height * SUPERSAMPLE, width * SUPERSAMPLE, 3), BACKGROUND, dtype=np.uint8)
@@ -363,6 +453,8 @@ def render_table(
         )
         for index in order:
             _draw_ball(canvas, camera, positions[index], looks[index])
+    if cue is not None:
+        _draw_cue(canvas, camera, cue, cloth)
     image = cv2.resize(canvas, (width, height), interpolation=cv2.INTER_AREA)
     shading = np.linspace(0.85, 1.1, width, dtype=np.float64)[None, :, None]
     rng = np.random.default_rng(seed)
