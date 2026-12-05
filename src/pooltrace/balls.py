@@ -386,7 +386,10 @@ class BallDetector:
             computed[window] = True
         del components
         labels = self._labels(generous, strict, ~in_frame | ~computed)
-        new = self._detect_in(labels, generous & region & ~self._off_bed, strict & bed, kept)
+        # Candidates come from all freshly computed pixels, so a ball that the region's
+        # edge cuts through keeps its full depth, but only peaks in the region are new.
+        candidates = generous & computed & ~self._off_bed
+        new = self._detect_in(labels, candidates, strict & bed, kept, within=region)
         return kept + new
 
     def _region(self, changed: NDArray[np.bool_]) -> NDArray[np.bool_]:
@@ -406,10 +409,15 @@ class BallDetector:
         candidates: NDArray[np.bool_],
         strict: NDArray[np.bool_],
         known: list[_Fit],
+        within: NDArray[np.bool_] | None = None,
     ) -> list[_Fit]:
-        """Balls among the candidate pixels, with the ``known`` balls held fixed."""
+        """Balls among the candidate pixels, with the ``known`` balls held fixed; with
+        ``within``, only candidate centres in that mask are tried."""
         base = self._with_known(labels, known) if known else labels
-        found = self._accept(base, self._candidates(candidates))
+        starts = self._candidates(candidates)
+        if within is not None:
+            starts = [point for point in starts if within[_pixel(point, within.shape)]]
+        found = self._accept(base, starts)
         for _ in range(REFINE_ROUNDS):
             found = self._refit(base, found)
         found = self._validate(base, found)
