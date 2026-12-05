@@ -5,13 +5,17 @@ balls and the cue stick, predicts what happens if the player shoots along the cu
 aim, and draws the predicted paths, collisions, cushion bounces and pocket outcomes
 over the video in real time.
 
-Status: **prototype, milestone M4 (robustness).** The live feed, table calibration,
-ball detection and tracking, cue detection and shot prediction work, and recorded
-clips can be scored with `pooltrace replay`; the physical model (M5) comes next.
+Status: **prototype, milestone M5 (physical model).** The live feed, table calibration,
+ball detection and tracking, cue detection and shot prediction with a physics engine
+(speed and spin set by the user) work, and recorded clips can be scored with
+`pooltrace replay`. All README milestones are implemented.
 
 ## Usage
 
-Requires [uv](https://docs.astral.sh/uv/). The calibration design is in
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.13 (uv installs it; the physics
+engine, [pooltool](https://github.com/ekiefl/pooltool), does not support 3.14 yet). The
+first start after installing waits about 20 s while the physics compiles. The
+calibration design is in
 [ADR-0004](doc/adr/0004-m0-capture-and-calibration-design.md).
 
 ```sh
@@ -47,8 +51,18 @@ by 1°, and `c` clears it. While the table is settled the predicted shot is draw
 cue ball's path in white, the object ball's in cyan, a ring for each ghost ball, a
 light green disc on a pocket for a pot and a red cross for a miss. Events that a 1° aim
 error would change are orange, and a line at the bottom names the ball hit and the pot
-with their confidence. The model is geometric (stun shots, mirror cushions, no speed),
-see [ADR-0006](doc/adr/0006-m2-shot-prediction-and-manual-aim-design.md).
+with their confidence.
+
+The prediction is a physics simulation (pooltool, with the rolling resistance and
+cushion bounce measured on this table): balls slow down, follow and draw act after
+contact, side spin changes the angles off cushions, and a thick ring shows where each
+ball stops. The camera cannot see how hard or where on the ball you will hit, so set it:
+`[` and `]` change the cue ball's speed (0.5–6 m/s, starting at 1.5), `w` and `x` move the
+tip up (follow) and down (draw), `a` and `d` left and right (side), and `r` returns to a
+centre hit; the settings are shown at the end of the bottom line. `--model geometric`
+uses the earlier geometric model instead (directions only). See
+[ADR-0009](doc/adr/0009-m5-physical-model-design.md) and, for the geometric model,
+[ADR-0006](doc/adr/0006-m2-shot-prediction-and-manual-aim-design.md).
 
 Use `--camera N` before the command to pick another webcam, for example
 `uv run pooltrace --camera 1 run`.
@@ -80,6 +94,10 @@ and how the labels for `clips/m1` were measured are in `tests/data/m1-shots.json
 ```sh
 uv run pooltrace replay clips/m1/*.mp4 --labels tests/data/m1-shots.json
 ```
+
+With the physical model it also simulates each labelled shot with the cue ball's
+measured speed and reports how far the real cue ball strayed from the predicted path
+and where it stopped compared with the prediction.
 
 ## Scope
 
