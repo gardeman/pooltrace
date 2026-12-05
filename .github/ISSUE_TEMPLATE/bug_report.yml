@@ -1,0 +1,37 @@
+name: Bug report
+description: Something pooltrace does wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The command or API call, and a still or short clip if it helps.
+      placeholder: uv run pooltrace run --video clip.mp4
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Error messages or log lines.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you ran (git rev-parse --short HEAD).
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Setup
+      description: Operating system, camera, and table size if relevant.
