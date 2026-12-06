@@ -56,6 +56,23 @@ is tested headless with FastAPI's test client (`tests/test_server.py`).
 Recorded clips stay local and out of git. If you have some, measure pipeline changes
 with `uv run pooltrace replay <clips> --labels <labels.json>`.
 
+## Web app
+
+The browser app in [`web/`](web/) needs [Node.js](https://nodejs.org/) 22 and
+[pnpm](https://pnpm.io/); its dependencies are locked in `web/pnpm-lock.yaml`:
+
+```sh
+cd web
+pnpm install
+pnpm dev            # live-reloading app; start `uv run pooltrace serve` for its API
+pnpm test           # Vitest unit and component tests
+pnpm build && pnpm e2e   # Playwright against pooltrace serve on a synthetic table
+```
+
+`scripts/check-web.sh` runs every web check (Biome, svelte-check, Vitest, the build,
+Playwright, `pnpm audit`) and is part of the pre-push hook and CI. When an API route
+changes, regenerate the server references and then the app's types with `pnpm types`.
+
 ## Documentation
 
 The site is built with MkDocs Material from [`doc/`](doc/) and published from `main` to

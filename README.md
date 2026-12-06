@@ -8,12 +8,11 @@ over the video in real time.
 **Documentation:** <https://gardeman.github.io/pooltrace/>: getting started, usage,
 server mode, the CLI and HTTP API references, and the architecture decisions.
 
-Status: **prototype, milestone M7 (server mode).** The live feed, table calibration,
-ball detection and tracking, cue detection and shot prediction with a physics engine
-(speed and spin set by the user) work, recorded clips can be scored with
-`pooltrace replay`, a table's cloth and cushions are measured from clips into a
-table profile, and `pooltrace serve` runs it all headless behind an API for a browser
-app. The browser app itself is next (M8).
+Status: **prototype, milestone M8 (web UI).** The live feed, table calibration, ball
+detection and tracking, cue detection and shot prediction with a physics engine (speed
+and spin set by the user) work, recorded clips can be scored with `pooltrace replay`, a
+table's cloth and cushions are measured into a table profile, and `pooltrace serve`
+runs it all headless for the browser app in `web/`, on a phone at the table or a laptop.
 
 ## What it looks like
 
@@ -181,6 +180,22 @@ Files are named relative to the data directory and cannot point outside it; link
 folder in (for example `clips/`) to use files kept elsewhere. `/api/status` reports the
 time per frame and the latency from capture to published state.
 
+## Web app
+
+The browser app in [`web/`](web/) (Svelte 5, Vite, TypeScript) is served by
+`pooltrace serve` at `/`
+([ADR-0013](doc/adr/0013-m8-web-ui-design.md),
+[guide](https://gardeman.github.io/pooltrace/web-app/)). It covers Play (the live view
+with the prediction, aiming, speed and spin), Setup (source, camera and table
+calibration, profiles), Review (clips, replay, table measurement), Jobs and Status, on a
+phone or a laptop. It needs [Node.js](https://nodejs.org/) 22 and
+[pnpm](https://pnpm.io/):
+
+```sh
+cd web && pnpm install && pnpm build && cd ..
+uv run pooltrace serve          # open the printed http://<laptop>:8000/?token=… address
+```
+
 ## Scope
 
 ### Prototype goals (v1)
@@ -315,7 +330,7 @@ progress (overlay hidden) → Settled (positions refreshed) → Idle.
 8. **M7 – Server mode:** `pooltrace serve` runs headless and serves a REST API, the
    live state over a WebSocket and MJPEG video on the local network, behind a token.
 9. **M8 – Web UI:** a browser app in `web/` of this repo, built only against the M7
-   API: setup, play and review on a laptop, phone or tablet.
+   API: Play, Setup, Review, Jobs and Status on a laptop, phone or tablet.
 
 ## Open questions
 

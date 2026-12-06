@@ -30,6 +30,79 @@
         }
       }
     },
+    "/api/cameras": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Cameras",
+        "description": "Webcams that open (indexes 0-9); the one in use is not opened again.",
+        "operationId": "cameras_api_cameras_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Cameras Api Cameras Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/frame.jpg": {
+      "get": {
+        "tags": [
+          "video"
+        ],
+        "summary": "Frame",
+        "description": "The latest camera frame as one JPEG.",
+        "operationId": "frame_api_frame_jpg_get",
+        "parameters": [
+          {
+            "name": "width",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "scale frames to this width",
+              "title": "Width"
+            },
+            "description": "scale frames to this width"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": [
@@ -351,6 +424,33 @@
                   },
                   "type": "array",
                   "title": "Response Profiles Api Profiles Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/labels": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Labels",
+        "description": "Shot-label files for replay in the data directory (JSON with shots and calibration).",
+        "operationId": "labels_api_labels_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Labels Api Labels Get"
                 }
               }
             }

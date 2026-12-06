@@ -9,10 +9,12 @@ projection from ``/api/calibration/projection`` or as a top-down view.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pooltrace.overlay import ShotOverlay
     from pooltrace.physics import ShotPrediction
     from pooltrace.shot import ShotView
@@ -39,6 +41,10 @@ class Snapshot:
     table: TableState | None = None
     view: ShotView | None = None
     overlay: ShotOverlay | None = None
+    settings: Mapping[str, Any] = field(default_factory=dict)
+    """The engine's settings when the frame was processed (ADR-0013)."""
+    settings_version: int = 0
+    """Goes up by one with every change of the settings."""
 
     @property
     def latency_ms(self) -> float:
@@ -62,6 +68,8 @@ def state_message(snapshot: Snapshot) -> dict[str, Any]:
         "aim_point_mm": None,
         "summary": None,
         "prediction": None,
+        "settings": dict(snapshot.settings),
+        "settings_version": snapshot.settings_version,
     }
     if view is not None and view.cue_aim is not None:
         message["cue_aim"] = {

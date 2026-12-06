@@ -14,9 +14,13 @@ in table millimetres. The live state is also sent over a WebSocket at
 | Method | Path | Summary |
 | --- | --- | --- |
 | `GET` | [`/api/status`](#get-api-status) | Status |
+| `GET` | [`/api/cameras`](#get-api-cameras) | Cameras |
 | `GET` | [`/api/settings`](#get-api-settings) | Get Settings |
 | `PUT` | [`/api/settings`](#put-api-settings) | Put Settings |
 | `PUT` | [`/api/source`](#put-api-source) | Put Source |
+| `GET` | [`/api/frame.jpg`](#get-api-frame-jpg) | Frame |
+| `GET` | [`/stream/raw.mjpg`](#get-stream-raw-mjpg) | Raw Stream |
+| `GET` | [`/stream/overlay.mjpg`](#get-stream-overlay-mjpg) | Overlay Stream |
 | `PUT` | [`/api/aim`](#put-api-aim) | Put Aim |
 | `DELETE` | [`/api/aim`](#delete-api-aim) | Delete Aim |
 | `GET` | [`/api/recording`](#get-api-recording) | Get Recording |
@@ -24,6 +28,7 @@ in table millimetres. The live state is also sent over a WebSocket at
 | `DELETE` | [`/api/recording`](#delete-api-recording) | Stop Recording |
 | `GET` | [`/api/clips`](#get-api-clips) | Clips |
 | `GET` | [`/api/profiles`](#get-api-profiles) | Profiles |
+| `GET` | [`/api/labels`](#get-api-labels) | Labels |
 | `GET` | [`/api/calibrations`](#get-api-calibrations) | Calibrations |
 | `GET` | [`/api/calibration`](#get-api-calibration) | Get Calibration |
 | `PUT` | [`/api/calibration`](#put-api-calibration) | Put Calibration |
@@ -38,8 +43,6 @@ in table millimetres. The live state is also sent over a WebSocket at
 | `POST` | [`/api/jobs/measure-table`](#post-api-jobs-measure-table) | Measure Job |
 | `GET` | [`/api/jobs`](#get-api-jobs) | List Jobs |
 | `GET` | [`/api/jobs/{job_id}`](#get-api-jobs--job-id) | Get Job |
-| `GET` | [`/stream/raw.mjpg`](#get-stream-raw-mjpg) | Raw Stream |
-| `GET` | [`/stream/overlay.mjpg`](#get-stream-overlay-mjpg) | Overlay Stream |
 
 ## Status
 
@@ -54,6 +57,16 @@ Source, calibration, settings, recording and timing of the live pipeline.
 | 200 | Successful Response | `application/json` object |
 
 ## Settings
+
+### GET `/api/cameras` {#get-api-cameras}
+
+Cameras.
+
+Webcams that open (indexes 0-9); the one in use is not opened again.
+
+| Response | Description | Body |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` array of object |
 
 ### GET `/api/settings` {#get-api-settings}
 
@@ -87,6 +100,57 @@ Request body (required, `application/json`): [SourceChange](#schema-sourcechange
 | Response | Description | Body |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` object |
+| 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
+
+## Video
+
+### GET `/api/frame.jpg` {#get-api-frame-jpg}
+
+Frame.
+
+The latest camera frame as one JPEG.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `width` | query | integer or null | no | scale frames to this width |
+
+| Response | Description | Body |
+| --- | --- | --- |
+| 200 | Successful Response |  |
+| 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
+
+### GET `/stream/raw.mjpg` {#get-stream-raw-mjpg}
+
+Raw Stream.
+
+The camera image as MJPEG.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `width` | query | integer or null | no | scale frames to this width |
+| `fps` | query | number or null | no | send at most this many frames a second |
+| `frames` | query | integer or null | no | stop after this many frames |
+
+| Response | Description | Body |
+| --- | --- | --- |
+| 200 | Successful Response |  |
+| 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
+
+### GET `/stream/overlay.mjpg` {#get-stream-overlay-mjpg}
+
+Overlay Stream.
+
+The camera image with the balls and the prediction drawn, as ``pooltrace run``.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `width` | query | integer or null | no | scale frames to this width |
+| `fps` | query | number or null | no | send at most this many frames a second |
+| `frames` | query | integer or null | no | stop after this many frames |
+
+| Response | Description | Body |
+| --- | --- | --- |
+| 200 | Successful Response |  |
 | 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
 
 ## Aim
@@ -160,6 +224,16 @@ Clips in the data directory.
 Profiles.
 
 The shipped default and the table profiles in the data directory.
+
+| Response | Description | Body |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` array of object |
+
+### GET `/api/labels` {#get-api-labels}
+
+Labels.
+
+Shot-label files for replay in the data directory (JSON with shots and calibration).
 
 | Response | Description | Body |
 | --- | --- | --- |
@@ -327,42 +401,6 @@ Get Job.
 | Response | Description | Body |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` object |
-| 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
-
-## Video
-
-### GET `/stream/raw.mjpg` {#get-stream-raw-mjpg}
-
-Raw Stream.
-
-The camera image as MJPEG.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `width` | query | integer or null | no | scale frames to this width |
-| `fps` | query | number or null | no | send at most this many frames a second |
-| `frames` | query | integer or null | no | stop after this many frames |
-
-| Response | Description | Body |
-| --- | --- | --- |
-| 200 | Successful Response |  |
-| 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
-
-### GET `/stream/overlay.mjpg` {#get-stream-overlay-mjpg}
-
-Overlay Stream.
-
-The camera image with the balls and the prediction drawn, as ``pooltrace run``.
-
-| Parameter | In | Type | Required | Description |
-| --- | --- | --- | --- | --- |
-| `width` | query | integer or null | no | scale frames to this width |
-| `fps` | query | number or null | no | send at most this many frames a second |
-| `frames` | query | integer or null | no | stop after this many frames |
-
-| Response | Description | Body |
-| --- | --- | --- |
-| 200 | Successful Response |  |
 | 422 | Validation Error | `application/json` [HTTPValidationError](#schema-httpvalidationerror) |
 
 ## Schemas

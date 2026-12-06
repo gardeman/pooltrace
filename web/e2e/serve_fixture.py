@@ -1,0 +1,73 @@
+"""Run pooltrace serve for the end-to-end tests on a synthetic table (ADR-0013).
+
+    uv run python web/e2e/serve_fixture.py --port 8765 --token e2e-token
+
+It renders a table clip and its calibration with ``tests/synthetic.py`` into a temporary
+data directory (plus camera intrinsics and an empty shot-labels file), then serves it with
+the built app from ``web/dist``. No camera is needed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import cv2
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))  # for tests.synthetic and tests.test_balls
+
+from tests.test_balls import scene  # noqa: E402
+
+from pooltrace import calibration as calib  # noqa: E402 - after the path
+from pooltrace.cli import main  # noqa: E402
+from pooltrace.setup import accept_table, propose_table  # noqa: E402
+from pooltrace.table import STANDARD_SIZES  # noqa: E402
+
+FPS = 30.0
+FRAMES = 90
+
+
+def make_data_dir(root: Path) -> None:
+    (root / "clips").mkdir()
+    _, calibration, _, frame = scene(STANDARD_SIZES[0], 1700.0, 400.0)
+    height, width = frame.shape[:2]
+    writer = cv2.VideoWriter(
+        str(root / "clips" / "table.avi"), cv2.VideoWriter.fourcc(*"MJPG"), FPS, (width, height)
+    )
+    for _ in range(FRAMES):
+        writer.write(frame)
+    writer.release()
+    # Calibrate as a user would (detect the outline, accept it), so the drift check agrees.
+    proposal = propose_table(frame, calibration.intrinsics)
+    if proposal.corners_px is None:
+        msg = f"no table outline in the synthetic frame: {proposal.reason}"
+        raise RuntimeError(msg)
+    detected = accept_table(
+        proposal.corners_px, calibration.intrinsics, STANDARD_SIZES[0], calib.CornerSource.AUTO
+    )
+    calib.save_calibration(detected, root / "calibration.json")
+    calib.save_intrinsics(calibration.intrinsics, root / "intrinsics.json")
+    labels = {"calibration": {"assumed_horizontal_fov_deg": 70.0, "table": "7ft"}, "shots": []}
+    (root / "labels.json").write_text(json.dumps(labels))
+
+
+def run() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--token", default="e2e-token")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="pooltrace-e2e-") as data:
+        make_data_dir(Path(data))
+        return main([
+            "serve", "--data-dir", data, "--video", "clips/table.avi", "--loop",
+            "--host", "127.0.0.1", "--port", str(args.port), "--token", args.token,
+            "--web-dir", str(ROOT / "web" / "dist"),
+        ])  # fmt: skip
+
+
+if __name__ == "__main__":
+    sys.exit(run())

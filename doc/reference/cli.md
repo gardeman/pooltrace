@@ -121,7 +121,8 @@ Run headless and serve the API, live state and video on the local network.
 ```text
 usage: pooltrace serve [-h] [--data-dir DATA_DIR] [--video VIDEO] [--loop]
                        [--calibration CALIBRATION] [--host HOST] [--port PORT] [--token TOKEN]
-                       [--cue-elevation DEG] [--model {physical,geometric}] [--profile PATH]
+                       [--web-dir WEB_DIR] [--cue-elevation DEG] [--model {physical,geometric}]
+                       [--profile PATH]
 ```
 
 | Argument | Value | Default | Description |
@@ -133,6 +134,7 @@ usage: pooltrace serve [-h] [--data-dir DATA_DIR] [--video VIDEO] [--loop]
 | `--host` | `HOST` (text) | `0.0.0.0` | address to listen on (default: all) |
 | `--port` | `PORT` (integer) | `8000` |  |
 | `--token` | `TOKEN` (text) |  | access token (default: $POOLTRACE_TOKEN or a new one) |
+| `--web-dir` | `WEB_DIR` (text) |  | the built web app to serve at / (default: web/dist of the source tree) |
 | `--cue-elevation` | `DEG` (number) | `10.0` |  |
 | `--model` | `physical` \| `geometric` | `physical` | shot model: pooltool physics (default) or the geometric v1 model |
 | `--profile` | `PATH` (text) |  | table profile for the physics (default: the shipped 7 ft) |

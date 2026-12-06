@@ -535,3 +535,114 @@ def test_pooltrace_serve_prints_the_token_and_addresses_and_serves_the_app(
     assert "access token: fixed-token" in printed
     assert "http://127.0.0.1:8123/?token=fixed-token" in printed
     assert FakeWebcam.opened == [1]
+
+
+# API additions (ADR-0013).
+
+
+def test_the_webcams_that_open_are_listed_and_the_one_in_use_is_not_opened(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probed: list[int] = []
+
+    def probe(index: int) -> tuple[int, int] | None:
+        probed.append(index)
+        return (1920, 1080) if index in (0, 4) else None
+
+    monkeypatch.setattr("pooltrace.engine.Camera", FakeWebcam)
+    monkeypatch.setattr("pooltrace.engine.probe_camera", probe)
+    engine = Engine(data_dir, Source(camera=2), None, Settings(model="geometric"))
+
+    for client in running(engine):
+        listed = client.get("/api/cameras", headers=AUTH).json()
+        assert listed == [
+            {"index": 0, "in_use": False, "size": [1920, 1080]},
+            {"index": 2, "in_use": True, "size": None},
+            {"index": 4, "in_use": False, "size": [1920, 1080]},
+        ]
+    assert 2 not in probed
+    assert sorted(probed) == [0, 1, 3, 4, 5, 6, 7, 8, 9]
+
+
+def test_label_files_are_listed(client: TestClient) -> None:
+    listed = client.get("/api/labels", headers=AUTH).json()
+
+    assert listed == [{"file": "labels.json", "shots": 0, "table": "7ft", "fov_deg": 70.0}]
+
+
+def test_one_still_frame_is_a_jpeg(client: TestClient) -> None:
+    states(client, 1)
+    full = client.get("/api/frame.jpg", headers=AUTH)
+    small = client.get("/api/frame.jpg?width=480", headers=AUTH)
+
+    assert full.headers["content-type"] == "image/jpeg"
+    decoded = cv2.imdecode(np.frombuffer(full.content, np.uint8), cv2.IMREAD_COLOR)
+    smaller = cv2.imdecode(np.frombuffer(small.content, np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None
+    assert smaller is not None
+    assert decoded.shape == (1080, 1920, 3)
+    assert smaller.shape == (270, 480, 3)
+    assert client.get("/api/frame.jpg").status_code == 401
+
+
+def test_every_state_message_carries_the_settings_and_their_version(client: TestClient) -> None:
+    before = states(client, 1)[0]
+    client.put("/api/settings", headers=AUTH, json={"speed_mm_s": 2000.0})
+    after = wait_until(
+        lambda: next((s for s in states(client, 2) if s["settings"]["speed_mm_s"] == 2000.0), None)
+    )
+    client.put("/api/settings", headers=AUTH, json={"speed_mm_s": 1500.0})
+
+    assert before["settings"]["model"] == "physical"
+    assert "m/s" in before["settings"]["shot"]
+    assert after["settings_version"] > before["settings_version"]
+
+
+# Serving the built app (ADR-0013).
+
+
+@pytest.fixture
+def built_app(tmp_path: Path) -> Path:
+    app = tmp_path / "dist"
+    (app / "assets").mkdir(parents=True)
+    (app / "index.html").write_text("<!doctype html><title>pooltrace app</title>")
+    (app / "assets" / "app.js").write_text("console.log('app')")
+    (app / "openapi.json").write_text("{}")  # must never shadow the API's schema
+    return app
+
+
+def test_the_built_app_is_served_without_the_token_but_the_api_is_not(
+    data_dir: Path, built_app: Path
+) -> None:
+    engine = Engine(data_dir, Source(video="clips/table.avi", loop=True), "calibration.json")
+    engine.start()
+    try:
+        with TestClient(create_app(engine, TOKEN, web_dir=built_app)) as client:
+            assert "pooltrace app" in client.get("/").text
+            assert client.get("/assets/app.js").text == "console.log('app')"
+            assert client.get("/assets/missing.js").status_code == 401
+            assert client.get("/../calibration.json").status_code in (401, 404)
+            schema = client.get("/openapi.json", headers=AUTH).json()
+            for path, item in schema["paths"].items():
+                for method in item:
+                    concrete = path.replace("{job_id}", "x")
+                    assert client.request(method, concrete).status_code == 401, (method, path)
+            assert client.get("/openapi.json").status_code == 401
+            assert client.get("/docs").status_code == 401
+            assert client.get("/stream/raw.mjpg?frames=1").status_code == 401
+            with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws/state"):
+                pass
+            assert client.get("/api/status", headers=AUTH).status_code == 200
+            assert "paths" in client.get("/openapi.json", headers=AUTH).json()
+    finally:
+        engine.stop()
+
+
+def test_without_a_build_the_test_page_needs_the_token_and_says_how_to_build(
+    client: TestClient,
+) -> None:
+    assert client.get("/").status_code == 401
+    page = client.get(f"/?token={TOKEN}").text
+
+    assert "/ws/state" in page
+    assert "pnpm build" in page

@@ -63,6 +63,8 @@ KEY_ENTER = (13, 10)
 KEY_ESCAPE = 27
 KEY_SPACE = 32
 WAIT_MS = 30
+WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+"""Where ``pnpm build`` in ``web/`` writes the app (ADR-0013)."""
 MEASURE_FOV_DEG = 70.0
 """The assumed field of view of the test clips' camera (as in tests/data/m1-shots.json)."""
 RECORD_WAIT_MS = 1
@@ -426,7 +428,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
     sys.stdout.write(f"API schema: http://127.0.0.1:{args.port}/docs?token={token}\n")
     sys.stdout.flush()
     try:
-        uvicorn.run(create_app(engine, token), host=args.host, port=args.port, log_level="warning")
+        web_dir = Path(args.web_dir) if args.web_dir else WEB_DIST
+        app = create_app(engine, token, web_dir=web_dir)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     finally:
         engine.stop()
     return 0
@@ -516,6 +520,10 @@ def _add_serve_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
     serve.add_argument("--host", default="0.0.0.0", help="address to listen on (default: all)")  # noqa: S104 - the local network, by design
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--token", help="access token (default: $POOLTRACE_TOKEN or a new one)")
+    serve.add_argument(
+        "--web-dir",
+        help="the built web app to serve at / (default: web/dist of the source tree)",
+    )
     serve.add_argument("--cue-elevation", type=float, default=DEFAULT_ELEVATION_DEG, metavar="DEG")
     _add_model_argument(serve)
     serve.set_defaults(handler=cmd_serve)
