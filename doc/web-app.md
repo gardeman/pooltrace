@@ -128,7 +128,8 @@ found. After five views, **Calibrate** saves the intrinsics and shows the RMS er
 ### Review and Jobs
 
 - Choose clips and a labels file (`GET /api/labels`) to start a replay job, or clips and
-  an output file for a measure-table job.
+  an output file for a measure-table job. How to play the shots for measuring a table
+  is described in [Recording clips for measuring a table](usage.md#recording-clips-for-measuring-a-table).
 - The job's page shows its progress in frames and, when it is done, its report.
 
 ![A finished replay job: its progress bar full, 90 of 90 frames, and the report](images/web-job.jpg)

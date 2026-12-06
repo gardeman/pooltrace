@@ -73,7 +73,43 @@ uv run pooltrace run --profile club.toml
 Every roll and bounce is listed, and the new profile is written with the two measured
 values. A profile for another size of table than the calibrated one is refused.
 Measuring searches every frame for balls, so it takes several minutes per minute of
-video.
+video. How to play the shots in those clips is described next.
+
+### Recording clips for measuring a table
+
+`measure-table` only uses shots it can measure cleanly, and it assumes each ball is
+rolling naturally, without spin of its own. Spin it does not know about is blamed on
+the cloth or the cushions, so play the measuring shots like this:
+
+1. **Calibrate first, then leave the camera alone.** Calibrate the camera and the
+   table, pass the calibration to `measure-table`, and don't move the camera during the
+   session.
+2. **One ball on the table.** Or keep the other balls well out of its path: a roll or
+   a bounce is only used when nothing else happens to the ball.
+3. **Hit the centre of the cue ball, or slightly above it.** Never use draw, stun or
+   side spin. Let the ball travel a ball's length or two before anything happens, so it
+   is rolling naturally.
+4. **Rolls to a stop (the cloth):** soft to medium shots along the table that end in
+   open cloth, away from the cushions. The ball must travel at least 40 mm, roll in a
+   straight line, and then lie still for half a second before the next shot. A ball
+   still sliding from backspin slows down about 20 times faster than a rolling one, so
+   it would make the cloth seem slower than it is.
+5. **Cushion bounces (the cushions):** medium-speed shots into the long and the short
+   cushions, from straight on to about 45°. Stay clear of the pockets and their jaws.
+   The ball must reach the cushion at 150 mm/s or more and leave at 50 mm/s or more,
+   with a quarter of a second of free rolling on both sides of the bounce. A ball with
+   side spin or leftover backspin rebounds differently from a naturally rolling one.
+6. **Take plenty of shots:** 10 to 20 rolls and 10 to 20 bounces, spread over the
+   table, since cloth wears unevenly. Several shots can go in one clip.
+
+`measure-table` lists every roll and bounce it found, and marks the rolls it did not
+use (too short, or curving). Shots that are missing from the list did not qualify, so a
+session can be checked before its profile is used.
+
+To check the predictions afterwards, record **separate** clips with shots of known
+spin (centre, follow and draw) and score them with
+[`pooltrace replay`](#scoring-recorded-clips). Clips that were used to measure the
+table can't also show whether the measurement predicts well.
 
 ## Recording
 
