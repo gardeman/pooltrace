@@ -81,6 +81,11 @@ const toggle = (path: string) =>
       <button type="button" disabled={!chosen.length || !labelFile} data-testid="start-replay" onclick={() =>
         start("/api/jobs/replay", { clips: chosen, labels: labelFile, ...(calibration ? { calibration } : {}) })}>Start replay</button>
     {:else}
+      <p class="muted">
+        Measure from clips of single balls hit in the centre, without spin, rolling to a stop
+        and bouncing off cushions.
+        <a href="https://gardeman.github.io/pooltrace/usage/#recording-clips-for-measuring-a-table" target="_blank" rel="noreferrer">How to record them</a>
+      </p>
       <label>Profile to write <input bind:value={out} /></label>
       <button type="button" disabled={!chosen.length || !out} data-testid="start-measure" onclick={() =>
         start("/api/jobs/measure-table", { clips: chosen, out, ...(calibration ? { calibration } : {}) })}>Start measuring</button>
