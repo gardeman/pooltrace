@@ -157,6 +157,21 @@ def test_the_docs_pages_pass_the_token_on_to_the_schema(client: TestClient) -> N
     assert client.get(f"/openapi.json?token={TOKEN}").status_code == 200
 
 
+def test_the_default_relative_data_directory_lists_its_files(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `pooltrace serve` defaults to --data-dir ".", where glob yields relative paths; naming
+    # them to clients used to fail with "'calibration.json' is not in the subpath of ...".
+    monkeypatch.chdir(data_dir)
+    engine = Engine(Path(), Source(video="clips/table.avi", loop=True), "calibration.json")
+    for client in running(engine):
+        calibrations = client.get("/api/calibrations", headers=AUTH)
+        assert calibrations.status_code == 200
+        assert "calibration.json" in {c["file"] for c in calibrations.json()}
+        assert client.get("/api/clips", headers=AUTH).status_code == 200
+        assert client.get("/api/profiles", headers=AUTH).status_code == 200
+
+
 # REST.
 
 
