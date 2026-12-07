@@ -149,6 +149,14 @@ def test_the_token_works_as_a_header_or_in_the_query(client: TestClient) -> None
     assert client.get(f"/api/status?token={TOKEN}").status_code == 200
 
 
+def test_the_docs_pages_pass_the_token_on_to_the_schema(client: TestClient) -> None:
+    # The stock pages fetch /openapi.json without the token and failed with 401.
+    for page in ("/docs", "/redoc"):
+        html = client.get(f"{page}?token={TOKEN}").text
+        assert f"/openapi.json?token={TOKEN}" in html, page
+    assert client.get(f"/openapi.json?token={TOKEN}").status_code == 200
+
+
 # REST.
 
 

@@ -19,10 +19,12 @@ from dataclasses import asdict
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
+from urllib.parse import urlencode
 
 import cv2
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -215,8 +217,23 @@ def create_app(  # noqa: C901, PLR0915 - one route per function
         version=API_VERSION,
         summary="Live shot prediction for pool: control, live state and video (ADR-0011).",
         lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
     )
     app.add_middleware(TokenGuard, token=token, public=_public_files(app_dir))
+
+    # The stock docs pages fetch /openapi.json without the access token, so the token guard
+    # answered 401 ("Failed to load API definition"). These pages are only reached with the
+    # token, and hand it on to the schema request.
+    schema_url = f"/openapi.json?{urlencode({'token': token})}"
+
+    @app.get("/docs", include_in_schema=False)
+    async def swagger_docs() -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url=schema_url, title=f"{app.title} - API")
+
+    @app.get("/redoc", include_in_schema=False)
+    async def redoc_docs() -> HTMLResponse:
+        return get_redoc_html(openapi_url=schema_url, title=f"{app.title} - API")
 
     @app.exception_handler(EngineError)
     @app.exception_handler(SetupError)
