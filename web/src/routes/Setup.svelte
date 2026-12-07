@@ -50,6 +50,7 @@ let cameraResult = $state<{ rms_error_px: number; file: string } | null>(null);
 
 // Table
 let frameUrl = $state("");
+let noFrame = $state(false);
 let proposal = $state<TableProposal | null>(null);
 let corners = $state<Point[]>([]);
 let size = $state("7ft");
@@ -77,6 +78,7 @@ $effect(() => {
 });
 
 function refreshFrame(): void {
+  noFrame = false;
   frameUrl = app.api.url("/api/frame.jpg", { width: 1280, t: Date.now() });
 }
 
@@ -136,7 +138,7 @@ async function saveTable(): Promise<void> {
       {#if cameras === null}
         <button type="button" disabled={busy} onclick={() => act(async () => (cameras = await app.api.get<CameraEntry[]>("/api/cameras")))}>Find webcams</button>
       {:else if cameras.length === 0}
-        <p class="muted">No webcam found.</p>
+        <p class="muted">No webcam found. Check that the camera is plugged in and not in use by another app; on a Mac, allow the terminal that runs pooltrace serve to use the camera.</p>
       {:else}
         <ul class="list">
           {#each cameras as camera (camera.index)}
@@ -193,7 +195,7 @@ async function saveTable(): Promise<void> {
       <h2>Table</h2>
       <p>Put the cue ball on the table, then detect the playfield. Drag a corner if it is off.</p>
       <div class="frame" style="aspect-ratio: {imageSize[0]} / {imageSize[1]}">
-        {#if frameUrl}<img src={frameUrl} alt="Current camera frame" />{/if}
+        {#if frameUrl}<img src={frameUrl} alt="Current camera frame" onerror={() => (noFrame = true)} />{/if}
         {#if corners.length === 4}
           <svg
             viewBox="0 0 {imageSize[0]} {imageSize[1]}"
@@ -223,6 +225,9 @@ async function saveTable(): Promise<void> {
           </svg>
         {/if}
       </div>
+      {#if noFrame}
+        <p class="bad-text">No camera frame yet. <a href="#/setup/source">Choose a source</a> that delivers frames, then detect the table.</p>
+      {/if}
       <div class="row">
         <button type="button" disabled={busy} onclick={detect} data-testid="detect">Detect table</button>
         {#if proposal}
@@ -278,7 +283,12 @@ async function saveTable(): Promise<void> {
       </ul>
     </section>
   {/if}
-  {#if message}<p class="bad-text" role="alert">{message}</p>{/if}
+  {#if message}
+    <p class="bad-text" role="alert">
+      {message}
+      {#if message.includes("intrinsics.json")}<a href="#/setup/camera">Calibrate the camera first</a>{/if}
+    </p>
+  {/if}
 </main>
 
 <style>

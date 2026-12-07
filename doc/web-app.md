@@ -146,6 +146,24 @@ found. After five views, **Calibrate** saves the intrinsics and shows the RMS er
 | Shot in progress | banner; the prediction is hidden | nothing: it returns when the balls settle |
 | Job running | banner with the progress, a badge on Jobs | **Open** the job |
 
+### When something is missing or misconfigured
+
+The onboarding tests (`web/e2e/onboarding.spec.ts`) start `pooltrace serve` in five states
+(`web/e2e/serve_fixture.py --scenario`) and check that each screen says what is wrong and
+offers the way out. What the user sees:
+
+| Start | What the user sees | Way out |
+| --- | --- | --- |
+| The webcam cannot be opened | banner "The engine stopped: could not open camera 0" | **Choose a source**: a clip or another webcam; the engine stays up and takes it |
+| No webcam found | "No webcam found. Check that the camera is plugged in and not in use by another app; on a Mac, allow the terminal that runs pooltrace serve to use the camera." | the same steps, then **Find webcams** again |
+| No `calibration.json` | banner "Not calibrated" and "Not calibrated" under the view | **Calibrate the table** |
+| No `intrinsics.json` | Setup → Table: the error names the file | **Calibrate the camera first** (Setup → Camera) |
+| No camera frame | Setup → Table: "No camera frame yet" | **Choose a source** |
+| No clips | Review: "No clips in the data directory." on every tab | **Record one on Play** |
+| A job names a file that is not there | Review: the message names the file | fix the name and start again |
+| No or wrong token | Connect screen, with what to enter | the token or link `pooltrace serve` printed |
+| The calibrated table size does not match the table in view | nothing yet ([#23](https://github.com/gardeman/pooltrace/issues/23)) | check the size on Setup → Table |
+
 ## API additions for the app
 
 M8 added four endpoints to `pooltrace serve`:
