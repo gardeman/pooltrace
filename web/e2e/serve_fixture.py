@@ -9,7 +9,7 @@ the built app from ``web/dist``. No camera is needed.
 ``--scenario`` stages a start that is missing or misconfigured, for the onboarding tests
 (``e2e/onboarding.spec.ts``): ``nocamera`` (a configured install whose webcam cannot be
 opened), ``uncalibrated`` (a clip but no calibration and no intrinsics), ``mismatch``
-(calibrated as a 9 ft table, the table in view is 7 ft) and ``empty`` (nothing at all).
+(the table in view is 9 ft, calibrated and profiled as 7 ft) and ``empty`` (nothing at all).
 """
 
 from __future__ import annotations
@@ -44,7 +44,9 @@ def make_data_dir(root: Path, scenario: str = "ok") -> None:
     if scenario == "empty":
         return
     (root / "clips").mkdir()
-    _, calibration, _, frame = scene(STANDARD_SIZES[0], 1700.0, 400.0)
+    # The mismatch scenario films a 9 ft table that is configured as a 7 ft one.
+    filmed = STANDARD_SIZES[-1] if scenario == "mismatch" else STANDARD_SIZES[0]
+    _, calibration, _, frame = scene(filmed, 1700.0, 400.0)
     height, width = frame.shape[:2]
     writer = cv2.VideoWriter(
         str(root / "clips" / "table.avi"), cv2.VideoWriter.fourcc(*"MJPG"), FPS, (width, height)
@@ -61,7 +63,7 @@ def make_data_dir(root: Path, scenario: str = "ok") -> None:
     if proposal.corners_px is None:
         msg = f"no table outline in the synthetic frame: {proposal.reason}"
         raise RuntimeError(msg)
-    size = STANDARD_SIZES[-1] if scenario == "mismatch" else STANDARD_SIZES[0]
+    size = STANDARD_SIZES[0]
     detected = accept_table(
         proposal.corners_px, calibration.intrinsics, size, calib.CornerSource.AUTO
     )
