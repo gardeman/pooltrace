@@ -136,6 +136,12 @@ dependencies, locked in `uv.lock`.
   unavoidable, use a specific code (`# noqa: S603`, `# type: ignore[attr-defined]`)
   with a short reason.
 - New checks go into `.pre-commit-config.yaml`, so they run in both git hooks and CI.
+- Only releases at least 7 days old are locked or installed: `exclude-newer` in
+  `pyproject.toml` (uv), `minimumReleaseAge` in `web/pnpm-workspace.yaml` (pnpm) and the
+  Dependabot cooldown share that window. A version floor (`>=`, `^`) is a compatibility
+  requirement, never the newest release you happened to install: the lock file picks the
+  newest release inside the window. If a floor is newer than the window allows, lower the
+  floor. `panda3d` is the one exception (own index without upload dates, pinned exactly).
 
 ## Domain conventions
 
