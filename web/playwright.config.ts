@@ -4,6 +4,22 @@ import { defineConfig } from "@playwright/test";
 
 export const PORT = 8765;
 export const TOKEN = "e2e-token";
+/** The servers that stage a missing or misconfigured start, by scenario (e2e/serve_fixture.py). */
+export const SCENARIO_PORTS = {
+  nocamera: 8766,
+  uncalibrated: 8767,
+  mismatch: 8768,
+  empty: 8769,
+} as const;
+
+const server = (port: number, scenario: string) => ({
+  command: `uv run --frozen python e2e/serve_fixture.py --port ${port} --token ${TOKEN} --scenario ${scenario}`,
+  url: `http://127.0.0.1:${port}/`,
+  timeout: 180_000,
+  reuseExistingServer: false,
+  stdout: "ignore" as const,
+  stderr: "pipe" as const,
+});
 
 export default defineConfig({
   testDir: "e2e",
@@ -18,12 +34,8 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
   },
-  webServer: {
-    command: `uv run --frozen python e2e/serve_fixture.py --port ${PORT} --token ${TOKEN}`,
-    url: `http://127.0.0.1:${PORT}/`,
-    timeout: 180_000,
-    reuseExistingServer: false,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+  webServer: [
+    server(PORT, "ok"),
+    ...Object.entries(SCENARIO_PORTS).map(([scenario, port]) => server(port, scenario)),
+  ],
 });

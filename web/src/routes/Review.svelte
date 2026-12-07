@@ -59,7 +59,7 @@ const toggle = (path: string) =>
           }}>Play</button>
         </li>
       {:else}
-        <li class="muted">No clips in the data directory.</li>
+        <li class="muted">No clips in the data directory. <a href="#/play">Record one on Play</a>, or copy clips into it.</li>
       {/each}
     </ul>
   {:else}
@@ -67,6 +67,8 @@ const toggle = (path: string) =>
       <legend>Clips</legend>
       {#each clips as clip (clip.path)}
         <label class="check"><input type="checkbox" checked={chosen.includes(clip.path)} onchange={() => toggle(clip.path)} /> {clip.path}</label>
+      {:else}
+        <p class="muted">No clips in the data directory. <a href="#/play">Record one on Play</a>, or copy clips into it.</p>
       {/each}
     </fieldset>
     <label>Calibration (optional; default: from each clip's first frame)
