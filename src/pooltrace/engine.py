@@ -78,8 +78,9 @@ def data_path(data_dir: Path, name: str) -> Path:
 
 
 def data_name(data_dir: Path, path: Path) -> str:
-    """How a path inside the data directory is named to clients."""
-    return path.relative_to(_root(data_dir)).as_posix()
+    """How a path inside the data directory is named to clients. ``path`` may be relative
+    when ``data_dir`` is (the default ``.``), as ``data_dir.glob`` then yields."""
+    return Path(os.path.normpath(path.absolute())).relative_to(_root(data_dir)).as_posix()
 
 
 def _root(data_dir: Path) -> Path:
