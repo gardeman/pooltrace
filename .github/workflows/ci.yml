@@ -32,6 +32,75 @@ jobs:
       - name: Install locked dev dependencies
         run: uv sync --locked
 
+      # Every pre-commit hook except the ones that have a job of their own below (a new
+      # hook runs here by default). The manual stage includes the pre-commit and pre-push hooks.
+      - name: Run the quick checks
+        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure --hook-stage manual
+        env:
+          SKIP: pytest,docs,web,pip-audit
+          # Lets zizmor run its online audits (read-only).
+          GH_TOKEN: ${{ github.token }}
+
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install locked dev dependencies
+        run: uv sync --locked
+
+      # numba compiles pooltool's simulation to this directory; keeping it saves the compile.
+      - name: Cache numba's compiled code
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .numba-cache
+          key: numba-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      - name: Run the pytest hook
+        run: uv run --frozen pre-commit run pytest --all-files --show-diff-on-failure --hook-stage manual
+        env:
+          NUMBA_CACHE_DIR: ${{ github.workspace }}/.numba-cache
+
+  docs:
+    name: documentation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install locked dev dependencies
+        run: uv sync --locked
+
+      - name: Run the docs hook
+        run: uv run --frozen pre-commit run docs --all-files --show-diff-on-failure --hook-stage manual
+
+  web:
+    name: web app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install locked dev dependencies
+        run: uv sync --locked
+
       # The web app's checks (scripts/check-web.sh) need Node, pnpm and a headless browser.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -40,18 +109,50 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Cache numba's compiled code
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .numba-cache
+          key: numba-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      - name: Cache the Playwright browser
+        id: browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
 
       - name: Install the web dependencies and the Playwright browser
         run: |
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web exec playwright install --with-deps chromium
 
-      # The manual stage includes every pre-commit and pre-push hook.
-      - name: Run all checks
-        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure --hook-stage manual
+      - name: Run the web hook
+        run: uv run --frozen pre-commit run web --all-files --show-diff-on-failure --hook-stage manual
         env:
-          # Lets zizmor run its online audits (read-only).
-          GH_TOKEN: ${{ github.token }}
+          NUMBA_CACHE_DIR: ${{ github.workspace }}/.numba-cache
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install locked dev dependencies
+        run: uv sync --locked
+
+      - name: Run the pip-audit hook
+        run: uv run --frozen pre-commit run pip-audit --all-files --show-diff-on-failure --hook-stage manual
+
 
   secrets-history:
     name: secrets in git history

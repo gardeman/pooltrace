@@ -104,8 +104,8 @@ test.describe("a clip but no calibration and no camera intrinsics", () => {
 });
 
 test.describe("the calibration does not match the table in view", () => {
-  // Known gap, filed as #23: the drift check compares the outline, so a 9 ft calibration
-  // of a 7 ft table passes it. Playwright's test.fail() keeps this documented and flips the
+  // Known gap, filed as #23: the drift check compares the outline, so a 9 ft table calibrated
+  // as a 7 ft one passes it. Playwright's test.fail() keeps this documented and flips the
   // test (and the suite) red the day the app does say something.
   test.fail(true, "#23: the app does not detect a table size that does not match the table");
 
@@ -118,7 +118,7 @@ test.describe("the calibration does not match the table in view", () => {
   test("the calibrated size is shown where the user starts (the camera view)", async ({ page }) => {
     await page.goto(at(SCENARIO_PORTS.mismatch));
     await expect(page.getByTestId("connection")).toHaveText("live");
-    await expect(page.getByTestId("summary")).toContainText("9ft", { timeout: 2_000 });
+    await expect(page.getByTestId("summary")).toContainText("7ft", { timeout: 2_000 });
   });
 });
 

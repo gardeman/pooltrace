@@ -112,7 +112,7 @@ repos:
         stages: [pre-push, manual]
       - id: pytest
         name: pytest
-        entry: uv run --frozen pytest -q
+        entry: uv run --frozen pytest -q -n auto
         language: system
         pass_filenames: false
         always_run: true
