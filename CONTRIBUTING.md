@@ -59,7 +59,10 @@ with `uv run pooltrace replay <clips> --labels <labels.json>`.
 ## Web app
 
 The browser app in [`web/`](web/) needs [Node.js](https://nodejs.org/) 22 and
-[pnpm](https://pnpm.io/); its dependencies are locked in `web/pnpm-lock.yaml`:
+[pnpm](https://pnpm.io/); its dependencies are locked in `web/pnpm-lock.yaml`. Only releases at least 7 days old are
+installed (`minimumReleaseAge` in `web/pnpm-workspace.yaml`, `exclude-newer` for the Python
+dependencies), so a version floor in `package.json` or `pyproject.toml` must not be newer
+than that:
 
 ```sh
 cd web

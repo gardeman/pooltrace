@@ -15,10 +15,19 @@ dependencies = [
     # pooltool's Linux pin, declared here so uv takes it from panda3d's archive.
     "panda3d==1.11.0.dev3702; sys_platform != 'darwin'",
     "panda3d>=1.10.13,<1.11; sys_platform == 'darwin'",
-    "fastapi>=0.165.2",
+    "fastapi>=0.165.0",
     "uvicorn[standard]>=0.55.0",
     "pydantic>=2.14.4",
 ]
+
+[tool.uv]
+# Only resolve releases at least 7 days old, the same window as the Dependabot cooldown, so
+# nothing fresh from the registry is locked or installed. Floors in dependencies below are
+# compatibility requirements, not "the newest version we tried".
+exclude-newer = "7 days"
+# panda3d comes from its own archive index (below), which publishes no upload dates, so a
+# window would exclude every release. It is pinned exactly instead (ADR-0009).
+exclude-newer-package = { panda3d = false }
 
 [[tool.uv.index]]
 name = "panda3d"
@@ -41,7 +50,7 @@ dev = [
     "actionlint-py",
     "deptry",
     "detect-secrets",
-    "httpx2>=2.18.0",
+    "httpx2>=2.16.2",
     "mkdocs-material>=9.8.2",
     "mypy",
     "pip-audit",
