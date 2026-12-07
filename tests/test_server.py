@@ -172,6 +172,30 @@ def test_the_default_relative_data_directory_lists_its_files(
         assert client.get("/api/profiles", headers=AUTH).status_code == 200
 
 
+def test_a_camera_that_cannot_be_opened_leaves_the_engine_ready_for_another_source(
+    data_dir: Path,
+) -> None:
+    # Webcam 99 does not exist. The failure used to end the engine's thread, so choosing a clip
+    # afterwards ran inline, reported "running" and never produced a frame.
+    engine = Engine(data_dir, Source(camera=99), "calibration.json")
+    for client in running(engine):
+        deadline = time.monotonic() + 10.0
+        while client.get("/api/status", headers=AUTH).json()["state"] != "failed":
+            assert time.monotonic() < deadline, "the engine did not report the failed camera"
+            time.sleep(0.05)
+        status = client.get("/api/status", headers=AUTH).json()
+        assert "could not open camera 99" in status["error"]
+        refused = client.put("/api/source", headers=AUTH, json={"camera": 98})
+        assert refused.status_code == 400
+        assert "could not open camera 98" in refused.json()["detail"]
+        chosen = client.put("/api/source", headers=AUTH, json={"video": "clips/table.avi"})
+        assert chosen.status_code == 200
+        assert states(client, 1)[0]["frame"] >= 0
+        recovered = client.get("/api/status", headers=AUTH).json()
+        assert recovered["state"] == "running"
+        assert recovered["error"] == ""
+
+
 # REST.
 
 

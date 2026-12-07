@@ -328,7 +328,11 @@ class Engine:
             data_path(self.data_dir, source.video)  # refuse paths outside first
         self._close_source()
         self.source = source
-        self._open_source()
+        try:
+            self._open_source()
+        except CameraError as error:
+            self.state, self.error = "failed", str(error)
+            raise EngineError(str(error)) from error
 
     def use_calibration(self, name: str, calibration: calib.Calibration | None = None) -> None:
         """Play with this calibration (loaded from ``name`` unless given), rebuilding the
@@ -378,7 +382,8 @@ class Engine:
     def _run(self) -> None:
         try:
             self._setup()
-            self.state = "running" if self._camera is not None else "idle"
+            if self.state != "failed":
+                self.state = "running" if self._camera is not None else "idle"
             self._loop()
         except Exception as error:  # a failed engine reports why instead of vanishing
             log.exception("the engine stopped")
@@ -396,7 +401,11 @@ class Engine:
             self.use_calibration(name)
         elif name is not None:
             log.info("no %s in %s yet; calibrate through the API", name, self.data_dir)
-        self._open_source()
+        try:
+            self._open_source()
+        except CameraError as error:  # stay up and idle, so a source can be chosen through the API
+            log.warning("%s", error)
+            self.state, self.error = "failed", str(error)
 
     def _loop(self) -> None:
         frames: Iterator[Image] | None = None
